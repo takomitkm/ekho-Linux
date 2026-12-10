@@ -26,6 +26,10 @@ on:
       - 'configure.ac'
       - 'third_party/**'
       - 'tests/**'
+      - 'scripts/**'
+      - 'Makefile.am'
+      - 'configure.ac'
+      - 'third_party/**'
       - 'scripts/fetch-voice.sh'
       - 'scripts/convert-voice.c'
       - 'scripts/convert-alphabet.c'
@@ -34,9 +38,44 @@ on:
       - '.github/workflows/pack.yml'
 
 jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config \
+            libsndfile1-dev libespeak-ng-dev python3
+
+      - name: Build and run the unit + Python tiers
+        run: |
+          set -eux
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" \
+                      --with-alsa --with-sonic \
+                      --without-pulseaudio --without-curl \
+                      --disable-dist-voice
+          make -j"$(nproc)"
+          make check
+          python3 -m unittest discover -s tests/python -v
+
+      - name: Upload the test log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quick-test-logs-${{ github.sha }}
+          path: |
+            test-suite.log
+            test-*.log
+          if-no-files-found: ignore
+
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    needs: quick
     steps:
       - uses: actions/checkout@v4
 

@@ -13,6 +13,7 @@ synthesis) already existed as shell scripts; see "Tiers" below.
 | tier | command | needs | time |
 |---|---|---|---|
 | quick (`make check`) | `make check` | build only | seconds |
+| python | `python3 -m unittest discover -s tests/python -v` | Python 3 only | seconds |
 | full | `tests/run-all.sh` | `out/` binaries + voice data | minutes |
 
 `make check` runs every unit binary first, then `test_ekho`, which **skips
@@ -34,7 +35,9 @@ Voice data is deliberately not in git; `scripts/fetch-voice.sh` fetches it
 | `test_ssml` | `src/ssml.cpp` | tag stripping, audio extraction, hanzi-space filtering, invalid UTF-8 recovery |
 | `test_resample` | `src/resample.cpp` | output length at every rate ratio, unity DC gain, determinism, no-op contract |
 | `test_alsa` | `src/alsa_backend.cpp` | dlopen failure and missing-device paths degrade instead of crash |
-| `test_ekho` | whole engine | voice pack present and `synth3()` produces PCM (skips without data) |
+| `test_worker_protocol` | `src/ekho_worker_main.cpp` (extracted helpers) | voice aliases, JSON escaping, RIFF chunk walk, big-endian frame length, file read; `check-local` rejects a stale extract |
+| `tests/python/test_funasr_bridge.py` | `scripts/funasr_bridge.py` | player command quoting, empty-text guard, worker frame/status/error/closed paths, HTTP `fetch_wait`, listen-mode save filename counter |
+| `tests/python/test_script_hygiene.py` | repo shell/Python/workflow scripts | bash syntax, Python 3 parseability, known Python 2 exclusion, workflow structure, LF line endings |
 
 ## Failure register
 
@@ -71,6 +74,34 @@ case nobody will maintain.
 | 25 | resampler returns the wrong length (the lone-K 3x bug class) | `test_resample` length table | green |
 | 26 | kernel gain != 1 (level shift on steady vowels) | `test_resample` DC section | green |
 | 27 | ALSA absent/missing-device path crashes | `test_alsa` degrade section | green |
+| W1 | voice alias table drift (worker ↔ server names) | `test_worker_protocol` voice aliases | green |
+| W2 | JSON status escaped wrong / UTF-8 mangled | `test_worker_protocol` JSON section | green |
+| W3 | RIFF walker serves header bytes as audio when a LIST chunk precedes data | `test_worker_protocol` LIST section | green |
+| W4 | protocol helper extract stale against the worker source | `make check-local` / `extract-worker.py --check` | green |
+| P1 | player command path not shell-quoted | `test_funasr_bridge` player_command | green |
+| P2 | empty text still triggers a request | `test_funasr_bridge` speak empty | green |
+| P3 | worker frame parser desync (length/JSON) | `test_funasr_bridge` frame parsing | green |
+| P4 | worker EKH0 error returned as audio | `test_funasr_bridge` error frame | green |
+| P5 | closed worker accepts another utterance | `test_funasr_bridge` closed client | green |
+| P6 | HTTP client posts wrong body/path | `test_funasr_bridge` fetch_wait | green |
+| P7 | two listen-mode saves in one second overwrite each other | `test_funasr_bridge` save naming | green (revert-fix red 2026-12-11) |
+| S1 | a maintained shell script fails `bash -n` | `test_script_hygiene` bash syntax | green |
+| S2 | a maintained Python script is not Python 3 parseable / CRLF | `test_script_hygiene` python3 syntax | green |
+| S3 | the Python 2 vintage script is silently treated as maintained | `test_script_hygiene` known exclusion | green |
+| S4 | workflow structurally broken (tab/CR/no jobs) | `test_script_hygiene` workflow | green |
+| S5 | CRLF in tracked text breaks POSIX tools | `test_script_hygiene` LF check | green |
+
+## Red/green calibration (new tiers, 2026-12-11)
+
+- FM-P7: `ListenHandler.do_POST` save path changed from `%s-%03d.wav` to
+  `%s.wav` (behaviour disabled, symbol intact) -> `Ran 8 tests ... FAILED (failures=1)`,
+  `AssertionError: 1 != 2` in `test_two_posts_get_distinct_files`; restored -> 13/13 green.
+- FM-S2: new test files were written with CRLF on Windows; the hygiene case went
+  red (`b'\r\n' unexpectedly found`) until the fixtures were normalised to LF.
+- FM-W3 first draft expected `off == 44` for a synthetic RIFF without an `fmt`
+  chunk; independent reproduction showed the true offset is 20. The fixture was
+  corrected (assertion not weakened) and the LIST-before-data case still pins
+  the real hard-coded-44 bug.
 
 ## Defects found by this suite -- all fixed (2026-11-06)
 

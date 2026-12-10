@@ -71,7 +71,7 @@ fi
 if [ -z "$UNIT_DIR" ]; then
   skp "unit binaries not found (build them: make test_normalize test_pcmring ...)"
 else
-  for t in test_normalize test_pcmring test_http test_ssml test_resample test_alsa; do
+  for t in test_normalize test_pcmring test_http test_ssml test_resample test_alsa test_worker_protocol; do
     if [ ! -x "$UNIT_DIR/$t" ]; then
       skp "$t (not built)"
       continue
@@ -86,6 +86,20 @@ else
       printf '%s\n' "$out" | grep -E 'FAIL |XPASS ' | head -5 | sed 's/^/        /'
     fi
   done
+fi
+
+# ---------------------------------------------------------------------------
+hr "1b. Python bridge + script hygiene (no engine, no voice data)"
+# ---------------------------------------------------------------------------
+if command -v python3 >/dev/null 2>&1; then
+  if python3 -m unittest discover -s "$SRC/tests/python" > /tmp/ekho-run-python.log 2>&1; then
+    ok "python3 -m unittest discover tests/python ($(grep -E '^Ran ' /tmp/ekho-run-python.log | tail -1))"
+  else
+    bad "python tests"
+    grep -E 'FAIL|ERROR' /tmp/ekho-run-python.log | head -5 | sed 's/^/        /'
+  fi
+else
+  skp "python tests (python3 not found)"
 fi
 
 # ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@
 /config.status
 /configure
 /configure~
+/config.h.in~
 /stamp-h1
 .deps/
 .libs/
@@ -22,6 +23,16 @@
 *.a
 *.so
 *.so.*
+# autotools test/build products at the repository root (in-tree builds)
+/ekho
+/ekho-server
+/ekho-stream
+/ekho-worker
+/libtool
+/test_*
+/*.log
+/*.trs
+/test-suite.log
 .deps
 .dirstamp
 
@@ -48,5 +59,6 @@
 *.wav.tmp
 /_work/
 /scripts/__pycache__/
+/tests/python/__pycache__/
 # MemSearch local memory store (per-machine, never part of the repo)
 .memsearch/
