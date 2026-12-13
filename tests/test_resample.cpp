@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: the resampler and the ALSA backend stubs.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * resampleMono16 (src/resample.cpp) is the windowed-sinc kernel that keeps
  * the 16 kHz alphabet recordings from playing 3x too fast on the 48 kHz pack.
