@@ -1,0 +1,137 @@
+name: evidence-T5
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ test/T5 ]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev libutfcpp-dev libsonic-dev \
+            ffmpeg sox file xz-utils
+
+      - name: Record environment
+        run: |
+          {
+            echo "=== date ==="; date -u
+            echo "=== uname ==="; uname -a
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== sox ==="; sox --version || true
+            echo "=== pkg-config sonic ==="; pkg-config --modversion sonic || echo "sonic via -lsonic only"
+          } | tee env.txt
+
+      - name: Download voice data (GitHub mirror, GPL-2.0)
+        run: |
+          set -euxo pipefail
+          mkdir -p voice
+          git clone --depth 1 https://github.com/hgneng/ekho-voice-data.git voice/ekho-voice-data \
+            2>&1 | tee voice/clone.log
+          git -C voice/ekho-voice-data log -1 --format='%H %ad %s' --date=short | tee voice/source.txt
+          mkdir -p voice/mandarin
+          tar -xf voice/ekho-voice-data/mandarin-yali.tar.xz -C voice/mandarin
+          ls -l voice/mandarin | tee voice/mandarin-list.txt
+
+      - name: Build ekho
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+          make -j"$(nproc)" 2>&1 | tee make.log
+
+      - name: Record speed-relevant source lines
+        run: |
+          set -euxo pipefail
+          sed -n '795,830p' src/libekho_impl.cpp | tee source-setspeed.txt
+          sed -n '285,300p' src/ekho.cpp | tee source-cli-parse.txt
+          sed -n '199,245p' src/audio.cpp | tee source-settempo.txt
+
+      - name: Measure setSpeed integer path (integer deltas, 3 repeats)
+        run: |
+          set -euxo pipefail
+          mkdir -p data
+          cp -R ekho-data/. data/
+          cp voice/mandarin/pinyin.index voice/mandarin/pinyin.voice data/
+          printf '这是一个用于语速测量的中文文本。我们重复一遍以保证时长稳定。\n' > zh.txt
+          echo 'delta repeat seconds' > durations.txt
+          for s in 0 1 2 3 5 10 50 100; do
+            for r in 1 2 3; do
+              EKHO_DATA_PATH=data ./src/ekho -d -v Mandarin -f zh.txt -s "$s" \
+                -o "out_s${s}_r${r}.wav" > "log_s${s}_r${r}.txt" 2>&1 || true
+              dur=$(soxi -D "out_s${s}_r${r}.wav" 2>/dev/null || echo NA)
+              echo "$s $r $dur" >> durations.txt
+            done
+          done
+          echo '--- durations (delta repeat seconds) ---'
+          cat durations.txt
+          echo '--- baseDelta / frames debug lines ---' | tee baseDelta-raw.txt
+          grep -h -E 'mDict.mSfinfo.frames=|baseDelta=' log_s*_r*.txt | sort -u | tee -a baseDelta-raw.txt || true
+
+      - name: Measure atoi truncation of fractional CLI input
+        run: |
+          set -euxo pipefail
+          echo 'requested_delta duration md5' > frac.txt
+          for s in 0.5 1.5 2.5 9.5 50.5; do
+            EKHO_DATA_PATH=data ./src/ekho -d -v Mandarin -f zh.txt -s "$s" \
+              -o "out_frac_$s.wav" > "log_frac_$s.txt" 2>&1 || true
+            dur=$(soxi -D "out_frac_$s.wav" 2>/dev/null || echo NA)
+            md5=$(md5sum "out_frac_$s.wav" 2>/dev/null | awk '{print $1}')
+            echo "$s $dur $md5" >> frac.txt
+          done
+          echo '--- fractional input: requested_delta duration md5 ---'
+          cat frac.txt
+          echo '--- compare with integer below/above ---' | tee -a frac.txt
+          for pair in "0.5 0" "0.5 1" "1.5 1" "1.5 2" "2.5 2" "9.5 9" "50.5 50"; do
+            set -- $pair
+            a="out_frac_$1.wav"; b="out_s$2_r1.wav"
+            if [ -f "$a" ] && [ -f "$b" ]; then
+              m1=$(md5sum "$a" | awk '{print $1}'); m2=$(md5sum "$b" | awk '{print $1}')
+              echo "frac=$1 vs int=$2 md5_equal=$([ "$m1" = "$m2" ] && echo YES || echo NO)" | tee -a frac.txt
+            fi
+          done
+
+      - name: Quantify integer-vs-double baseDelta and atoi quantization
+        run: |
+          set -euxo pipefail
+          FRAMES=$(grep -h -oE 'mDict.mSfinfo.frames=[0-9]+' log_s0_r1.txt | head -1 | cut -d= -f2 || true)
+          RATE=$(grep -h -oE 'samplerate=[0-9]+' log_s0_r1.txt | head -1 | cut -d= -f2 || true)
+          echo "frames=$FRAMES samplerate=$RATE" | tee quant.txt
+          if [ -n "$FRAMES" ] && [ -n "$RATE" ]; then
+            awk -v f="$FRAMES" -v r="$RATE" 'BEGIN {
+              exact = f * 2 * 44100 * 100 / r / 20362 - 100;
+              intv = int(f * 2 * 44100 * 100 / r / 20362) - 100;
+              d = exact - intv;
+              printf "exact_baseDelta=%.6f int_baseDelta=%d truncation_delta=%.6f\n", exact, intv, d;
+              if (exact != 0) printf "relative_speed_deviation_from_truncation=%.6f%%\n", d / (100 + exact) * 100;
+            }' | tee -a quant.txt
+          fi
+          # atoi quantization: requested percent delta vs actual integer delta
+          awk 'BEGIN {
+            split("0.5 1.5 2.5 9.5 50.5", v, " ");
+            for (i in v) { f=v[i]; a=int(f); printf "requested_delta=%.1f actual_delta=%d relative_dev=%.6f%%\n", f, a, (f-a)/(100+f)*100; }
+          }' | tee -a quant.txt
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-T5-${{ github.run_number }}
+          path: |
+            *.log
+            *.txt
+            voice/**
+            config.log
+          if-no-files-found: warn
