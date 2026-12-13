@@ -1,3 +1,7 @@
+/***************************************************************************
+ * ekho-linux -- windowed-sinc resampler implementation.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ **************************************************************************/
 // See resample.h for why this exists and what the kernel is.
 
 #include "resample.h"
