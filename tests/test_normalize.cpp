@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: text normalisation and segmentation.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Covers src/text_normalize.cpp: the pure-logic layer every streaming byte
  * passes through before the engine sees it. Runs without voice data, an audio
