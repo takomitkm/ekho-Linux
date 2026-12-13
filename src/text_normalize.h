@@ -16,7 +16,7 @@
  *     lastSafeCut() is the policy: cut at a clause boundary, but not inside a
  *     number, a Latin word, or a bracket pair.
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #ifndef EKHO_TEXT_NORMALIZE_H
 #define EKHO_TEXT_NORMALIZE_H
