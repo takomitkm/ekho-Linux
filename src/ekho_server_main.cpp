@@ -39,7 +39,7 @@
  * board has four cores and one conversation's worth of work is already far
  * faster than realtime, so serialising costs nothing observable.
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include <getopt.h>
 #include <pthread.h>
