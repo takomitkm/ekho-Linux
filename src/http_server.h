@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- minimal HTTP/1.1 server for the streaming TTS endpoint.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Why this exists
  * ---------------
