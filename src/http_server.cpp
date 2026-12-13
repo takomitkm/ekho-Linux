@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- minimal HTTP/1.1 server. See http_server.h for the rationale.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include "http_server.h"
 
