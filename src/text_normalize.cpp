@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- text normalisation and segmentation. See text_normalize.h.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include "text_normalize.h"
 
