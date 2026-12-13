@@ -48,7 +48,7 @@
  * espeak-ng voice state in globals (see the comment in ekho_server_main.cpp) --
  * so a second worker thread would buy nothing and could interleave frames.
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include <errno.h>
 #include <getopt.h>
