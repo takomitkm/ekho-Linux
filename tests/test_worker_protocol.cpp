@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: the resident worker's wire protocol.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Covers the protocol helpers in src/ekho_worker_main.cpp: frame layout,
  * voice aliases, JSON escaping, and the RIFF data-chunk walk. These are the
