@@ -1,3 +1,7 @@
+/***************************************************************************
+ * ekho-linux -- windowed-sinc resampler.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ **************************************************************************/
 // ekho-linux: windowed-sinc resampler for the alphabet samples.
 //
 // ekho-data/alphabet/<letter>.wav are recorded at 16 kHz upstream, while the
