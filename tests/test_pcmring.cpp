@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: the PCM ring.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Covers ekho::PcmRing (src/streaming.cpp): the single-producer/single-consumer
  * buffer every synthesised sample passes through. Runs without voice data or
