@@ -12,7 +12,7 @@
  * synchronous inside append(), so the producer runs far ahead of a consumer
  * that only starts afterwards.
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include <getopt.h>
 #include <stdio.h>
