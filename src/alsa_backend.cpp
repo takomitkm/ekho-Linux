@@ -1,7 +1,7 @@
 /***************************************************************************
  * ekho-linux -- ALSA output backend. See alsa_backend.h for why this is
  * dlopen-based.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #include "alsa_backend.h"
 
