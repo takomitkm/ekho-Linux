@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- assertion harness for the unit tests.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Deliberately dependency-free: the target board has no package manager, the
  * fork cross-compiles against libc/pthread only, and a test harness that cannot
