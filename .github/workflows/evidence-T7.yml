@@ -1,0 +1,130 @@
+name: evidence-T7
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ test/T7 ]
+
+permissions:
+  contents: read
+
+jobs:
+  evidence:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev \
+            ffmpeg sox file xz-utils
+
+      - name: Record environment
+        run: |
+          {
+            echo "=== date ==="; date -u
+            echo "=== uname ==="; uname -a
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== automake ==="; automake --version | head -1
+            echo "=== autoconf ==="; autoconf --version | head -1
+            echo "=== pkg-config soxr ==="; pkg-config --modversion soxr || echo "NO"
+            echo "=== pkg-config sndfile ==="; pkg-config --modversion sndfile || echo "NO"
+            echo "=== espeak-ng ==="; espeak-ng --version || true
+          } | tee env.txt
+
+      - name: Download voice data (GitHub mirror, GPL-2.0)
+        run: |
+          set -euxo pipefail
+          mkdir -p voice
+          git clone --depth 1 https://github.com/hgneng/ekho-voice-data.git voice/ekho-voice-data \
+            2>&1 | tee voice/clone.log
+          echo "=== voice data repo HEAD ===" | tee voice/source.txt
+          git -C voice/ekho-voice-data log -1 --format='%H %ad %s' --date=short | tee -a voice/source.txt
+          echo "=== voice data LICENSE ===" | tee -a voice/source.txt
+          head -5 voice/ekho-voice-data/LICENSE | tee -a voice/source.txt
+          echo "=== voice data URL ===" | tee -a voice/source.txt
+          echo "https://github.com/hgneng/ekho-voice-data" | tee -a voice/source.txt
+          mkdir -p voice/mandarin voice/cantonese
+          tar -xf voice/ekho-voice-data/mandarin-yali.tar.xz -C voice/mandarin
+          tar -xf voice/ekho-voice-data/cantonese-wong.tar.xz -C voice/cantonese
+          find voice -type f -name '*.index' -o -name '*.voice' | sort | tee voice/pack-files.txt
+          sha256sum voice/mandarin/pinyin.index voice/mandarin/pinyin.voice \
+            voice/cantonese/jyutping.index voice/cantonese/jyutping.voice \
+            | tee voice/sha256.txt
+
+      - name: Measure voice pack sample rate from index headers
+        run: |
+          set -euxo pipefail
+          # pinyin.index / jyutping.index layout (src/ekho_dict.cpp:1658-1664):
+          #   byte0=low(sample rate), byte1=high(sample rate), byte2=file type, bytes3-4=symbol count
+          for spec in "mandarin pinyin" "cantonese jyutping"; do
+            set -- $spec
+            idx="voice/$1/$2.index"
+            rate=$(od -An -tu1 -j0 -N2 "$idx" | awk '{print $1 + 256*$2}')
+            ftype=$(od -An -tu1 -j2 -N1 "$idx" | tr -d ' ')
+            echo "$1 $2 rate=$rate filetype=$ftype" | tee -a voice/rates.txt
+          done
+          awk '{print $3}' voice/rates.txt | sort | uniq -c | tee voice/rate-histogram.txt
+
+      - name: Measure alphabet WAV sample rate (upstream repo)
+        run: |
+          set -euxo pipefail
+          for f in ekho-data/alphabet/*.wav; do
+            rate=$(od -An -tu4 -j24 -N4 "$f" | tr -d ' ')
+            ch=$(od -An -tu2 -j22 -N2 "$f" | tr -d ' ')
+            bits=$(od -An -tu2 -j34 -N2 "$f" | tr -d ' ')
+            echo "$rate $ch $bits $f"
+          done | tee voice/alphabet-rates.txt
+          awk '{print $1}' voice/alphabet-rates.txt | sort | uniq -c | tee voice/alphabet-rate-histogram.txt
+
+      - name: Show no-resample path in source
+        run: |
+          set -euxo pipefail
+          sed -n '355,372p' src/ekho_dict.cpp | tee source-ekho-dict-fixme.txt
+          sed -n '160,205p' src/phonetic_symbol.cpp | tee source-readsndfile.txt
+          echo "=== grep resample in read path ===" | tee -a source-readsndfile.txt
+          grep -nE 'resampl|soxr|src_simple|samplerate' src/phonetic_symbol.cpp || echo "NO RESAMPLING IN read path" | tee -a source-readsndfile.txt
+
+      - name: Build ekho
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+          make -j"$(nproc)" 2>&1 | tee make.log
+
+      - name: Synthesize letters and words with the voice pack
+        run: |
+          set -euxo pipefail
+          mkdir -p data
+          cp -R ekho-data/. data/
+          cp voice/mandarin/pinyin.index voice/mandarin/pinyin.voice data/
+          printf 'A B C 你好\n' > letters.txt
+          printf '你好世界ABC\n' > mixed.txt
+          EKHO_DATA_PATH=data ./src/ekho -v Mandarin -f letters.txt -o letters.wav \
+            2>&1 | tee letters.log || true
+          EKHO_DATA_PATH=data ./src/ekho -v Mandarin -f mixed.txt -o mixed.wav \
+            2>&1 | tee mixed.log || true
+          for f in letters.wav mixed.wav; do
+            echo "== $f" | tee -a synth-soxi.txt
+            soxi "$f" 2>&1 | tee -a synth-soxi.txt || \
+              ffprobe -v error -show_entries stream=sample_rate,channels,duration \
+                -of default=nw=1 "$f" | tee -a synth-soxi.txt || true
+          done
+          md5sum letters.wav mixed.wav 2>/dev/null | tee synth-md5.txt || true
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-T7-${{ github.run_number }}
+          path: |
+            *.log
+            *.txt
+            voice/**
+            config.log
+          if-no-files-found: warn
