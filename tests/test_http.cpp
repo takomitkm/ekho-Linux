@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: the HTTP layer.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Covers src/http_server.cpp: the hand-rolled HTTP/1.1 server the streaming
  * endpoint runs on, plus the free helpers (url codec, JSON escaping, query
