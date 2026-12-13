@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: SSML helpers.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * Covers src/ssml.cpp. The screen-reader path feeds SSML straight into these
  * functions, so the contract is "tags in, plain text out". Two leaks in that
