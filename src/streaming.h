@@ -19,7 +19,7 @@
  *   * timing instrumentation matching the board benchmark's definition of
  *     first_ms: time from append() to the first PCM sample a reader can take
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #ifndef EKHO_STREAMING_H
 #define EKHO_STREAMING_H
