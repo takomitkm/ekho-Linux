@@ -16,7 +16,7 @@
  *   Only functions with scalar signatures are used, so no opaque
  *   snd_pcm_hw_params struct has to be reconstructed by hand.
  *
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  **************************************************************************/
 #ifndef EKHO_ALSA_BACKEND_H
 #define EKHO_ALSA_BACKEND_H
