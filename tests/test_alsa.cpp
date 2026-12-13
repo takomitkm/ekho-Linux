@@ -1,6 +1,6 @@
 /***************************************************************************
  * ekho-linux -- unit tests: the ALSA output backend.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * AlsaOutput (src/alsa_backend.cpp) is dlopen-based so the binary runs on a
  * board with no libasound.so.2; the contract under test is that every path
