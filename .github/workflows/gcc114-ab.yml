@@ -1,0 +1,211 @@
+# gcc114-ab.yml — A/B controlled verification of the ekho_dict.h = {} fix on
+# GCC 11.4.0 (ubuntu-22.04).
+#
+# Question: does removing `= {}` from `DictItem mDictItemArray[65536]` in
+# src/ekho_dict.h make upstream ekho_dict.cpp compile normally on GCC 11.4?
+#
+#   A: upstream baseline 6fb4ab3, header unchanged  (`= {}` present)  — expect hang
+#   B: same baseline, ONLY the `= {}` removed                       — expect fast
+#
+# Both jobs: identical deps, identical ./configure (no extra args, as the
+# original experiment), identical compile of src/libekho_a-ekho_dict.o at
+# -O2 with make -B -j1 V=1. B repeats 3 independent clean compiles.
+#
+# Hermetic: both jobs check out the exact upstream baseline commit 6fb4ab3
+# (the branch itself is based on it, but we re-checkout FETCH_HEAD to be safe).
+# A and B differ by exactly one line in src/ekho_dict.h, applied by sed.
+name: gcc114-ab
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ test/gcc114-ab ]
+
+permissions:
+  contents: read
+
+jobs:
+  # ---- A: upstream baseline, `= {}` PRESENT --------------------------
+  A:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16  # A is expected to hang; cap at 15 min compile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout exact upstream baseline
+        run: |
+          set -euxo pipefail
+          git fetch --depth 1 https://github.com/hgneng/ekho.git 6fb4ab363b714e3b2c9d6b29a788e22596a0824b
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Verify A state (= {} present)
+        run: |
+          set -euxo pipefail
+          grep -n "mDictItemArray\[65536\]" src/ekho_dict.h
+          grep -q "DictItem mDictItemArray\[65536\] = {};" src/ekho_dict.h && echo "A-OK: ={} present" || { echo "A-FAIL: ={} missing"; exit 1; }
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev libutfcpp-dev libsonic-dev \
+            procps time
+
+      - name: Record environment
+        run: |
+          set -euxo pipefail
+          {
+            echo "=== date ==="; date -u
+            echo "=== uname ==="; uname -a
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== gcc full ==="; gcc -dumpfullversion
+            echo "=== g++ ==="; g++ --version | head -1
+            echo "=== g++ full ==="; g++ -dumpfullversion
+            echo "=== nproc ==="; nproc
+            echo "=== free ==="; free -h
+            echo "=== runner image ==="; cat /etc/os-release 2>/dev/null | head -3
+            echo "=== source commit ==="; git rev-parse HEAD
+            echo "=== source commit short ==="; git rev-parse --short HEAD
+            echo "=== ekho_dict.h sha256 ==="; sha256sum src/ekho_dict.h
+            echo "=== ekho_dict.cpp sha256 ==="; sha256sum src/ekho_dict.cpp
+            echo "=== mDictItemArray line ==="; grep -n "mDictItemArray\[65536\]" src/ekho_dict.h
+          } | tee env.txt
+
+      - name: Configure
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+          echo '--- configure flags ---' | tee configure-flags.txt
+          grep -E "^(CXX|CC) *=" config.log | head | tee -a configure-flags.txt
+
+      - name: Compile ekho_dict.o at -O2 (A, expected hang)
+        id: o2
+        run: |
+          set -euxo pipefail
+          rm -f src/libekho_a-ekho_dict.o
+          ( while true; do
+              ps -C cc1plus -o pid=,etime=,pcpu=,pmem=,rss=,stat=,cmd= >> ps-o2.txt 2>/dev/null || true
+              vmstat 1 1 | tail -1 >> vmstat-o2.txt 2>/dev/null || true
+              sleep 1
+            done ) &
+          SAMPLER=$!
+          # 15-min cap inside the job (job timeout is 16 min)
+          ( timeout 900 /usr/bin/time -v \
+              make -B -j1 V=1 CXXFLAGS="-g -O2 -ftime-report" src/libekho_a-ekho_dict.o \
+          ) > make-o2.log 2>&1
+          rc=$?
+          kill $SAMPLER 2>/dev/null || true
+          wait $SAMPLER 2>/dev/null || true
+          echo "COMPILE_RC=$rc" | tee rc.txt
+          grep -E "User time|System time|Elapsed|Maximum resident|Exit status" make-o2.log | tee time-o2.txt || true
+          grep -E "phase (opt|parse|template|expand)|callgraph|GGC" make-o2.log | tee -a time-o2.txt || true
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gcc114-A-${{ github.run_number }}
+          path: |
+            env.txt autogen.log configure.log configure-flags.txt
+            make-o2.log time-o2.txt ps-o2.txt vmstat-o2.txt rc.txt
+
+  # ---- B: upstream baseline, `= {}` REMOVED --------------------------
+  B:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout exact upstream baseline
+        run: |
+          set -euxo pipefail
+          git fetch --depth 1 https://github.com/hgneng/ekho.git 6fb4ab363b714e3b2c9d6b29a788e22596a0824b
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Apply minimal fix (remove = {})
+        run: |
+          set -euxo pipefail
+          grep -q "DictItem mDictItemArray\[65536\] = {};" src/ekho_dict.h || { echo "B-FAIL: ={} not present to remove"; exit 1; }
+          sed -i 's/DictItem mDictItemArray\[65536\] = {};/DictItem mDictItemArray[65536];/' src/ekho_dict.h
+          grep -n "mDictItemArray\[65536\]" src/ekho_dict.h
+          grep -q "DictItem mDictItemArray\[65536\] = {};" src/ekho_dict.h && { echo "B-FAIL: ={} still present"; exit 1; } || echo "B-OK: ={} removed"
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev libutfcpp-dev libsonic-dev \
+            procps time
+
+      - name: Record environment
+        run: |
+          set -euxo pipefail
+          {
+            echo "=== date ==="; date -u
+            echo "=== uname ==="; uname -a
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== gcc full ==="; gcc -dumpfullversion
+            echo "=== g++ ==="; g++ --version | head -1
+            echo "=== g++ full ==="; g++ -dumpfullversion
+            echo "=== nproc ==="; nproc
+            echo "=== free ==="; free -h
+            echo "=== runner image ==="; cat /etc/os-release 2>/dev/null | head -3
+            echo "=== source commit ==="; git rev-parse HEAD
+            echo "=== source commit short ==="; git rev-parse --short HEAD
+            echo "=== ekho_dict.h sha256 ==="; sha256sum src/ekho_dict.h
+            echo "=== ekho_dict.cpp sha256 ==="; sha256sum src/ekho_dict.cpp
+            echo "=== mDictItemArray line ==="; grep -n "mDictItemArray\[65536\]" src/ekho_dict.h
+          } | tee env.txt
+
+      - name: Configure
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+          echo '--- configure flags ---' | tee configure-flags.txt
+          grep -E "^(CXX|CC) *=" config.log | head | tee -a configure-flags.txt
+
+      - name: Compile ekho_dict.o at -O2, three clean repeats (B)
+        run: |
+          set -euxo pipefail
+          for i in 1 2 3; do
+            echo "===== B compile #$i =====" | tee -a summary.txt
+            rm -f src/libekho_a-ekho_dict.o
+            ( while true; do
+                ps -C cc1plus -o pid=,etime=,pcpu=,pmem=,rss=,stat=,cmd= >> ps-$i.txt 2>/dev/null || true
+                vmstat 1 1 | tail -1 >> vmstat-$i.txt 2>/dev/null || true
+                sleep 1
+              done ) &
+            SAMPLER=$!
+            ( timeout 300 /usr/bin/time -v \
+                make -B -j1 V=1 CXXFLAGS="-g -O2 -ftime-report" src/libekho_a-ekho_dict.o \
+            ) > make-$i.log 2>&1
+            rc=$?
+            kill $SAMPLER 2>/dev/null || true
+            wait $SAMPLER 2>/dev/null || true
+            echo "COMPILE_RC_$i=$rc" | tee -a rc.txt
+            grep -E "User time|System time|Elapsed|Maximum resident|Exit status" make-$i.log >> summary.txt || true
+            grep -E "phase (opt|parse|template|expand)|callgraph|GGC" make-$i.log >> summary.txt || true
+          done
+          cat summary.txt
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gcc114-B-${{ github.run_number }}
+          path: |
+            env.txt autogen.log configure.log configure-flags.txt
+            make-1.log make-2.log make-3.log
+            ps-1.txt ps-2.txt ps-3.txt
+            vmstat-1.txt vmstat-2.txt vmstat-3.txt
+            summary.txt rc.txt
