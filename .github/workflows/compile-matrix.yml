@@ -1,0 +1,155 @@
+# compile-matrix.yml — 2x2 controlled compile-time experiment for ekho_dict.cpp
+#
+# Question (user, 2026-12-14): the old upstream evidence runs on ubuntu-22.04
+# stalled in the "Build ekho" step for >15 min, and the suspicion was that
+# src/ekho_dict.cpp is pathologically slow to compile on GCC 11.4 at -O2.
+#
+# This workflow measures the 2x2:
+#
+#   source axis:  Upstream baseline (hgneng/ekho @ 6fb4ab3)
+#                 Fork master      (takomitkm/ekho-Linux @ 01fb89a)
+#   compiler axis: GCC 11.4 (ubuntu-22.04)  /  GCC 15.2 (ubuntu-26.04)
+#
+# Each cell:
+#   - records gcc --version, nproc, free -h
+#   - make clean (remove the target .o)
+#   - /usr/bin/time -v make -j1 V=1 CXXFLAGS="-g -O2 -ftime-report" src/libekho_a-ekho_dict.o
+#   - /usr/bin/time -v make -j1 V=1 CXXFLAGS="-g -O0 -ftime-report" src/libekho_a-ekho_dict.o
+#   - a background sampler runs ps -C cc1plus (etime, pcpu, rss, stat) and
+#     vmstat 1 DURING each compile, to distinguish CPU-bound from memory-paging
+#     from process-blocked.
+#
+# Results are uploaded as an artifact per job. The workflow is hermetic: the
+# source axis is selected by checking out the exact commit, not by patching.
+#
+# NOTE: this branch (test/compile-matrix) is forked FROM fork master 01fb89a,
+# so `actions/checkout` default = fork master source. The upstream baseline
+# cell checks out hgneng/ekho @ 6fb4ab3 explicitly.
+name: compile-matrix
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ test/compile-matrix ]
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # (source, runner, gcc-label)
+          - { source: upstream, runner: ubuntu-22.04 }
+          - { source: upstream, runner: ubuntu-26.04 }
+          - { source: fork,     runner: ubuntu-22.04 }
+          - { source: fork,     runner: ubuntu-26.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select source axis (upstream baseline)
+        if: matrix.source == 'upstream'
+        run: |
+          set -euxo pipefail
+          # checkout the exact upstream baseline commit, detached
+          git fetch --depth 1 https://github.com/hgneng/ekho.git 6fb4ab363b714e3b2c9d6b29a788e22596a0824b
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev libutfcpp-dev libsonic-dev \
+            procps time
+
+      - name: Record environment
+        run: |
+          set -euxo pipefail
+          {
+            echo "=== date ==="; date -u
+            echo "=== uname ==="; uname -a
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== g++ ==="; g++ --version | head -1
+            echo "=== nproc ==="; nproc
+            echo "=== free ==="; free -h
+            echo "=== source commit ==="; git rev-parse HEAD
+            echo "=== source branch ==="; git branch --show-current || true
+          } | tee env.txt
+
+      - name: Configure
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+          echo '--- configure flags (from config.log) ---' | tee configure-flags.txt
+          grep -E "^(CXX|CC) *=" config.log | head | tee -a configure-flags.txt
+          grep -iE "sonic|utf8|curl|sndfile|espeak" config.log | head -20 | tee -a configure-flags.txt
+
+      - name: Compile ekho_dict.o at -O2
+        id: o2
+        run: |
+          set -euxo pipefail
+          rm -f src/libekho_a-ekho_dict.o
+          # sampler: watch cc1plus + vmstat while the compile runs
+          ( while true; do
+              ps -C cc1plus -o pid=,etime=,pcpu=,pmem=,rss=,stat=,cmd= >> ps-o2.txt 2>/dev/null || true
+              vmstat 1 1 | tail -1 >> vmstat-o2.txt 2>/dev/null || true
+              sleep 1
+            done ) &
+          SAMPLER=$!
+          # /usr/bin/time -v writes its report to stderr; keep V=1 lines in the log
+          ( /usr/bin/time -v \
+              make -j1 V=1 CXXFLAGS="-g -O2 -ftime-report" src/libekho_a-ekho_dict.o \
+          ) > make-o2.log 2>&1 || true
+          kill $SAMPLER 2>/dev/null || true
+          wait $SAMPLER 2>/dev/null || true
+          grep -E "User time|System time|Elapsed|Maximum resident|Exit status" make-o2.log | tee time-o2.txt
+          # GCC -ftime-report phase totals, for the optimization-stage diagnosis
+          grep -E "phase (opt|parse|template|expand)|callgraph|GGC" make-o2.log | tee -a time-o2.txt || true
+
+      - name: Compile ekho_dict.o at -O0
+        id: o0
+        run: |
+          set -euxo pipefail
+          rm -f src/libekho_a-ekho_dict.o
+          ( while true; do
+              ps -C cc1plus -o pid=,etime=,pcpu=,pmem=,rss=,stat=,cmd= >> ps-o0.txt 2>/dev/null || true
+              vmstat 1 1 | tail -1 >> vmstat-o0.txt 2>/dev/null || true
+              sleep 1
+            done ) &
+          SAMPLER=$!
+          ( /usr/bin/time -v \
+              make -j1 V=1 CXXFLAGS="-g -O0 -ftime-report" src/libekho_a-ekho_dict.o \
+          ) > make-o0.log 2>&1 || true
+          kill $SAMPLER 2>/dev/null || true
+          wait $SAMPLER 2>/dev/null || true
+          grep -E "User time|System time|Elapsed|Maximum resident|Exit status" make-o0.log | tee time-o0.txt
+          grep -E "phase (opt|parse|template|expand)|callgraph|GGC" make-o0.log | tee -a time-o0.txt || true
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compile-matrix-${{ matrix.source }}-${{ matrix.runner }}-${{ github.run_number }}
+          path: |
+            env.txt
+            configure.log
+            configure-flags.txt
+            autogen.log
+            make-o2.log
+            make-o0.log
+            time-o2.txt
+            time-o0.txt
+            ps-o2.txt
+            ps-o0.txt
+            vmstat-o2.txt
+            vmstat-o0.txt
+          if-no-files-found: warn
