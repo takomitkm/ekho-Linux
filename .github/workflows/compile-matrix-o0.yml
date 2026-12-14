@@ -1,0 +1,93 @@
+# compile-matrix-o0.yml — O0-only control for the upstream x ubuntu-22.04 cell.
+#
+# The main compile-matrix.yml runs O2 then O0 per cell. In the
+# upstream x ubuntu-22.04 cell, the O2 compile never terminates (GCC 11.4
+# optimizer pathology, >45 min), so the O0 control never ran. This workflow
+# measures just the O0 compile for that cell, to answer the user's question:
+#   O0 fast + O2 slow  => GCC optimizer stage is the bottleneck
+#   O0 slow as well    => front-end (parse/template/header) is the bottleneck
+#
+# Same hermetic setup: check out upstream baseline 6fb4ab3, configure, then
+# /usr/bin/time -v make CXXFLAGS="-g -O0 -ftime-report" src/libekho_a-ekho_dict.o
+# with a cc1plus/vmstat sampler. Runs on ubuntu-22.04 (GCC 11.4).
+name: compile-matrix-o0
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ test/compile-matrix ]
+
+permissions:
+  contents: read
+
+jobs:
+  o0:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select upstream baseline
+        run: |
+          set -euxo pipefail
+          git fetch --depth 1 https://github.com/hgneng/ekho.git 6fb4ab363b714e3b2c9d6b29a788e22596a0824b
+          git checkout --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Install dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential autoconf automake libtool pkg-config \
+            libsndfile1-dev libsoxr-dev libpulse-dev libmpg123-dev libmp3lame-dev \
+            libcurl4-openssl-dev espeak-ng espeak-ng-data libespeak-ng-dev libutfcpp-dev libsonic-dev \
+            procps time
+
+      - name: Record environment
+        run: |
+          set -euxo pipefail
+          {
+            echo "=== date ==="; date -u
+            echo "=== gcc ==="; gcc --version | head -1
+            echo "=== nproc ==="; nproc
+            echo "=== free ==="; free -h
+            echo "=== source commit ==="; git rev-parse HEAD
+          } | tee env.txt
+
+      - name: Configure
+        run: |
+          set -euxo pipefail
+          ./autogen.sh 2>&1 | tee autogen.log
+          ./configure 2>&1 | tee configure.log
+
+      - name: Compile ekho_dict.o at -O0 (control)
+        run: |
+          set -euxo pipefail
+          rm -f src/libekho_a-ekho_dict.o
+          ( while true; do
+              ps -C cc1plus -o pid=,etime=,pcpu=,pmem=,rss=,stat=,cmd= >> ps-o0.txt 2>/dev/null || true
+              sleep 1
+            done ) &
+          SAMPLER=$!
+          ( /usr/bin/time -v \
+              make -j1 V=1 CXXFLAGS="-g -O0 -ftime-report" src/libekho_a-ekho_dict.o \
+          ) > make-o0.log 2>&1 || true
+          kill $SAMPLER 2>/dev/null || true
+          wait $SAMPLER 2>/dev/null || true
+          grep -E "User time|System time|Elapsed|Maximum resident|Exit status" make-o0.log | tee time-o0.txt
+          grep -E "phase (opt|parse|template|expand)|callgraph|GGC" make-o0.log | tee -a time-o0.txt || true
+
+      - name: Upload evidence (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compile-matrix-o0-upstream-ubuntu-22.04-${{ github.run_number }}
+          path: |
+            env.txt
+            autogen.log
+            configure.log
+            make-o0.log
+            time-o0.txt
+            ps-o0.txt
+          if-no-files-found: warn
