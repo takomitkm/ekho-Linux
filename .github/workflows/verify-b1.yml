@@ -1,0 +1,54 @@
+# Bug verification: B1 — readShortFrames() stereo expansion writes 2 shorts
+# past the caller buffer when sonic returns a full read. Branch reverts the
+# fork fix (loop start monoSize-1 -> monoSize); the canary test must go red.
+name: verify B1 readShortFrames overflow
+
+on:
+  push:
+    branches: [verify/bugfix-b1-readshortframes]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
+      - name: Build engine
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+      - name: Compile repro
+        run: |
+          g++ -std=c++17 -g -Isrc -Ithird_party/utf8cpp -Ithird_party/sonic -I. \
+              -o /tmp/test_b1 tests/test_b1_readshortframes_repro.cpp \
+              ./libekho.a ./libsonic.a $(pkg-config --libs sndfile espeak-ng) -lmpg123 -lpthread -lm
+      - name: Run repro (expected to FAIL = bug confirmed)
+        run: |
+          set +e
+          /tmp/test_b1 > /tmp/b1.out 2>&1
+          rc=$?
+          cat /tmp/b1.out
+          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
+          cp /tmp/b1.out b1-test-output.txt
+          if [ "$rc" -eq 0 ]; then
+            echo "UNEXPECTED: repro passed with fix reverted"
+            exit 2
+          fi
+          if grep -q "canary.*overwritten" /tmp/b1.out; then
+            echo "CONFIRMED: assertion red (bug present)"
+            exit 0
+          fi
+          echo "INCONCLUSIVE: non-assertion failure"
+          exit 3
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b1-repro
+          path: |
+            repro-exit.txt
+            b1-test-output.txt
