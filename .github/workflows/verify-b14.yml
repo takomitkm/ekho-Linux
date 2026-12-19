@@ -20,18 +20,12 @@ jobs:
         run: |
           g++ -std=c++17 -Isrc -Ithird_party/utf8cpp \
               -o /tmp/test_b14 tests/test_b14_utf8_repro.cpp
-      - name: Run repro (expected to FAIL = bug confirmed)
+      - name: Run regression (fix in place; expect PASS)
         run: |
-          set +e
+          set -e
           /tmp/test_b14
-          rc=$?
-          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
-          if [ "$rc" -eq 0 ]; then
-            echo "UNEXPECTED: repro passed; bug may not be present"
-            exit 2
-          fi
-          echo "CONFIRMED: repro failed (bug present)"
-          exit 0
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

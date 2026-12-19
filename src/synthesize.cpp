@@ -131,7 +131,13 @@ int EkhoImpl::synth2(string text, SynthCallback* callback, void* userdata) {
   // check punctuation
   if (mSpeakIsolatedPunctuation && text.length() <= 3) {
     const char *c = text.c_str();
-    int code = utf8::next(c, c + text.length());
+    int code = 0;
+    try {
+      code = utf8::next(c, c + text.length());
+    } catch (utf8::not_enough_room &) {
+    } catch (utf8::invalid_utf8 &) {
+    } catch (utf8::invalid_code_point &) {
+    }
     if (!*c && mDict.isPunctuationChar(code, EKHO_PUNC_ALL))
       text = mDict.getPunctuationName(code);
   }
