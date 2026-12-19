@@ -1,0 +1,53 @@
+# Bug verification: B13 — empty EKHO_DATA_PATH skips all fallbacks.
+# Branch reverts the fork's fix; the repro must then FAIL (assertion red).
+name: verify B13 empty EKHO_DATA_PATH
+
+on:
+  push:
+    branches: [verify/bugfix-b13-datapath]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev
+      - name: Build engine (no voice pack needed)
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+      - name: Compile repro against built engine
+        run: |
+          g++ -std=c++17 -Isrc -Ithird_party/utf8cpp \
+              -o /tmp/test_b13 tests/test_b13_datapath_repro.cpp \
+              ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
+      - name: Run repro (expected to FAIL = bug confirmed)
+        run: |
+          set +e
+          EKHO_DATA_PATH="" /tmp/test_b13 > /tmp/b13.out 2>&1
+          rc=$?
+          cat /tmp/b13.out
+          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
+          cp /tmp/b13.out b13-test-output.txt
+          if [ "$rc" -eq 0 ]; then
+            echo "UNEXPECTED: repro passed with fix reverted"
+            exit 2
+          fi
+          if grep -q "FAIL: empty EKHO_DATA_PATH" /tmp/b13.out; then
+            echo "CONFIRMED: assertion red (bug present)"
+            exit 0
+          fi
+          echo "INCONCLUSIVE: non-assertion failure"
+          exit 3
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b13-repro
+          path: |
+            repro-exit.txt
+            b13-test-output.txt
