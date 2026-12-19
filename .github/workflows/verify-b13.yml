@@ -22,7 +22,7 @@ jobs:
           make -j"$(nproc)"
       - name: Compile repro against built engine
         run: |
-          g++ -std=c++17 -Isrc -Ithird_party/utf8cpp \
+          g++ -std=c++17 -Isrc -Ithird_party/utf8cpp -I. \
               -o /tmp/test_b13 tests/test_b13_datapath_repro.cpp \
               ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
       - name: Run repro (expected to FAIL = bug confirmed)
