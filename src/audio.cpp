@@ -429,12 +429,17 @@ void Audio::play(const string& path) {
     return;
   }
 
-  short *pcm = new short[sfinfo.frames];
-  sf_readf_short(sndfile, pcm, sfinfo.frames);
+  // sf_readf_short() reads frames; each frame holds sfinfo.channels samples.
+  // Allocate by samples, not frames: stereo used to overflow by 2x.
+  const int samples = (int)sfinfo.frames * sfinfo.channels;
+  short *pcm = new short[samples];
+  sf_count_t framesRead = sf_readf_short(sndfile, pcm, sfinfo.frames);
+  const int samplesRead = (int)framesRead * sfinfo.channels;
 
   if (this->speechdSynthCallback) {
-    // @TODO: read real bits
-    speechdSynthCallback(pcm, sfinfo.frames, 16, sfinfo.channels, sfinfo.samplerate, 0);
+    // The second arg is a sample count; use what was actually read so
+    // short reads never hand uninitialised tail to callers.
+    speechdSynthCallback(pcm, samplesRead, 16, sfinfo.channels, sfinfo.samplerate, 0);
   }
 
   delete[] pcm;
@@ -526,7 +531,9 @@ short* Audio::readPcmFromAudioFile(string filepath, int& size) {
     return nullptr;
   }
 
-  size = sfinfo.frames;
+  // Callers treat `size` as a sample count (see Audio::amplifyPcm), and
+  // sf_readf_short() writes frames*channels samples for stereo.
+  size = (int)sfinfo.frames * sfinfo.channels;
   short* pcm = new short[size];
 
   sf_readf_short(sndfile, pcm, size);
