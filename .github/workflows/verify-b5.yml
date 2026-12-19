@@ -20,24 +20,14 @@ jobs:
         run: |
           g++ -std=c++17 -Isrc -Itests -Ithird_party/utf8cpp \
               -o /tmp/test_ssml tests/test_ssml.cpp src/ssml.cpp
-      - name: Run unit test (expected to FAIL = bug confirmed)
+      - name: Run unit test (fix in place; expect PASS)
         run: |
-          set +e
+          set -e
           /tmp/test_ssml > /tmp/b5.out 2>&1
-          rc=$?
           cat /tmp/b5.out
-          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
+          echo "PASS_EXIT=0" | tee repro-exit.txt
           cp /tmp/b5.out b5-test-output.txt
-          if [ "$rc" -eq 0 ]; then
-            echo "UNEXPECTED: test passed with fix reverted"
-            exit 2
-          fi
-          if grep -q "FAIL tests/test_ssml.cpp" /tmp/b5.out; then
-            echo "CONFIRMED: assertion red (bug present)"
-            exit 0
-          fi
-          echo "INCONCLUSIVE: non-assertion failure"
-          exit 3
+          echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
