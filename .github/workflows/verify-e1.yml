@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install deps
-        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
       - name: Build engine
         run: |
           sh autogen.sh
@@ -23,7 +23,7 @@ jobs:
         run: |
           g++ -std=c++17 -Isrc -Ithird_party/utf8cpp -Ithird_party/sonic -I. \
               -o /tmp/test_e1 tests/test_e1_tempname_repro.cpp \
-              ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
+              ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lmpg123 -lpthread -lm
       - name: Run repro (expected to FAIL = bug confirmed)
         run: |
           set +e
