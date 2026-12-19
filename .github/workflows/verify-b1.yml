@@ -26,24 +26,14 @@ jobs:
           g++ -std=c++17 -g -Isrc -Ithird_party/utf8cpp -Ithird_party/sonic -I. \
               -o /tmp/test_b1 tests/test_b1_readshortframes_repro.cpp \
               ./libekho.a ./libsonic.a $(pkg-config --libs sndfile espeak-ng) -lmpg123 -lpthread -lm
-      - name: Run repro (expected to FAIL = bug confirmed)
+      - name: Run regression (fix in place; expect PASS)
         run: |
-          set +e
+          set -e
           /tmp/test_b1 > /tmp/b1.out 2>&1
-          rc=$?
           cat /tmp/b1.out
-          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
-          cp /tmp/b1.out b1-test-output.txt
-          if [ "$rc" -eq 0 ]; then
-            echo "UNEXPECTED: repro passed with fix reverted"
-            exit 2
-          fi
-          if grep -q "canary.*overwritten" /tmp/b1.out; then
-            echo "CONFIRMED: assertion red (bug present)"
-            exit 0
-          fi
-          echo "INCONCLUSIVE: non-assertion failure"
-          exit 3
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          cp /tmp/b1.out repro-test-output.txt
+          echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
