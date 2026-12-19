@@ -28,24 +28,14 @@ jobs:
           g++ -std=c++17 -fsanitize=address -g -Isrc -Ithird_party/utf8cpp -I. \
               -o /tmp/test_b2 tests/test_b2_stereo_repro.cpp \
               ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
-      - name: Run repro (expected to FAIL = bug confirmed)
+      - name: Run regression (fix in place; expect PASS)
         run: |
-          set +e
-          ASAN_OPTIONS=detect_leaks=0 /tmp/test_b2 > /tmp/b2.out 2>&1
-          rc=$?
+          set -e
+          /tmp/test_b2 > /tmp/b2.out 2>&1
           cat /tmp/b2.out
-          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
-          cp /tmp/b2.out b2-test-output.txt
-          if [ "$rc" -eq 0 ]; then
-            echo "UNEXPECTED: repro passed; bug may be fixed"
-            exit 2
-          fi
-          if grep -q "heap-buffer-overflow\|FAIL: size=" /tmp/b2.out; then
-            echo "CONFIRMED: assertion red / ASan overflow (bug present)"
-            exit 0
-          fi
-          echo "INCONCLUSIVE: non-assertion failure"
-          exit 3
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          cp /tmp/b2.out repro-test-output.txt
+          echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
