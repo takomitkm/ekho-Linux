@@ -1,0 +1,56 @@
+# Bug verification: B2 — readPcmFromAudioFile() stereo allocation/size.
+# Unfixed fork master: new short[frames] but sf_readf_short writes frames*2;
+# and size out-param is frames while callers treat it as samples.
+# ASan build + size assertion -> expected red.
+name: verify B2 stereo heap overflow
+
+on:
+  push:
+    branches: [verify/bugfix-b2-stereo]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev
+      - name: Build engine
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice \
+                      CXXFLAGS='-std=c++17 -g -fsanitize=address -fno-omit-frame-pointer'
+          make -j"$(nproc)"
+      - name: Compile repro with ASan
+        run: |
+          g++ -std=c++17 -fsanitize=address -g -Isrc -Ithird_party/utf8cpp -I. \
+              -o /tmp/test_b2 tests/test_b2_stereo_repro.cpp \
+              ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
+      - name: Run repro (expected to FAIL = bug confirmed)
+        run: |
+          set +e
+          ASAN_OPTIONS=detect_leaks=0 /tmp/test_b2 > /tmp/b2.out 2>&1
+          rc=$?
+          cat /tmp/b2.out
+          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
+          cp /tmp/b2.out b2-test-output.txt
+          if [ "$rc" -eq 0 ]; then
+            echo "UNEXPECTED: repro passed; bug may be fixed"
+            exit 2
+          fi
+          if grep -q "heap-buffer-overflow\|FAIL: size=" /tmp/b2.out; then
+            echo "CONFIRMED: assertion red / ASan overflow (bug present)"
+            exit 0
+          fi
+          echo "INCONCLUSIVE: non-assertion failure"
+          exit 3
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2-repro
+          path: |
+            repro-exit.txt
+            b2-test-output.txt
