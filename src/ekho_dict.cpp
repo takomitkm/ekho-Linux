@@ -1306,7 +1306,7 @@ int Dict::saveEkhoDict(const char *path) {
               cerr << charItor->getUtf8() << symbol;
             }
 
-            if (symbolCode > SYMBOL_ARRAY_SIZE) {
+            if (symbolCode >= SYMBOL_ARRAY_SIZE) {
               cerr << "symbol code out of range: " << symbolCode << endl;
               os.close();
               return -1;
@@ -1376,7 +1376,7 @@ int Dict::loadEkhoDict(const char *path) {
                     cerr << "fail to get at line " << __LINE__ << endl;
                     return -1;
             }*/
-    if (symbolCode > SYMBOL_ARRAY_SIZE) {
+    if (symbolCode >= SYMBOL_ARRAY_SIZE) {
       cerr << "Corrupted dictionary (phonetic symbol code out of range): "
            << symbolCode << " at line " << __LINE__ << endl;
       infile.close();
@@ -1443,7 +1443,7 @@ int Dict::loadEkhoDict(const char *path) {
              endl;
                               return -1;
                         }*/
-          if (symbolCode > SYMBOL_ARRAY_SIZE) {
+          if (symbolCode >= SYMBOL_ARRAY_SIZE) {
             cerr << "Corrupted dictionary (phonetic symbol code out of range): "
                  << symbolCode << " at line " << __LINE__ << endl;
             infile.close();

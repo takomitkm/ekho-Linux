@@ -1,0 +1,30 @@
+# B6b fix: symbolCode bounds checks must use >=.
+# CI runs the new static regression (red before the fix) plus the full unit
+# tier to prove no regression.
+name: verify B6b symbol bounds
+
+on:
+  push:
+    branches: [fix/b6b-symbol-offbyone]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ python3 libsndfile1-dev libespeak-ng-dev libmpg123-dev
+      - name: B6b static regression
+        run: python3 tests/python/test_b6b_symbol_bounds.py
+      - name: Build + full unit tier
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+          make check
+      - name: Script hygiene tier
+        run: python3 tests/python/test_script_hygiene.py
