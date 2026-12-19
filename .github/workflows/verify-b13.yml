@@ -25,24 +25,14 @@ jobs:
           g++ -std=c++17 -Isrc -Ithird_party/utf8cpp -I. \
               -o /tmp/test_b13 tests/test_b13_datapath_repro.cpp \
               ./libekho.a $(pkg-config --libs sndfile espeak-ng) -lpthread -lm
-      - name: Run repro (expected to FAIL = bug confirmed)
+      - name: Run regression (fix in place; expect PASS)
         run: |
-          set +e
-          EKHO_DATA_PATH="" /tmp/test_b13 > /tmp/b13.out 2>&1
-          rc=$?
+          set -e
+          /tmp/test_b13 > /tmp/b13.out 2>&1
           cat /tmp/b13.out
-          echo "REPRO_EXIT=$rc" | tee repro-exit.txt
-          cp /tmp/b13.out b13-test-output.txt
-          if [ "$rc" -eq 0 ]; then
-            echo "UNEXPECTED: repro passed with fix reverted"
-            exit 2
-          fi
-          if grep -q "FAIL: empty EKHO_DATA_PATH" /tmp/b13.out; then
-            echo "CONFIRMED: assertion red (bug present)"
-            exit 0
-          fi
-          echo "INCONCLUSIVE: non-assertion failure"
-          exit 3
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          cp /tmp/b13.out repro-test-output.txt
+          echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
