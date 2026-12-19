@@ -359,7 +359,7 @@ int Audio::readShortFrames(short buffer[], int size) {
     // of the caller's buffer -- a two-short heap overflow. The extra frame was
     // never part of the returned count, so nothing it wrote ever reached a
     // file; the audio is unchanged, only the write goes away.
-    for (int i = monoSize; i >= 0; i--) {
+    for (int i = monoSize - 1; i >= 0; i--) {
       buffer[i + i + 1] = buffer[i];
       buffer[i + i] = buffer[i];
     }
