@@ -27,6 +27,7 @@
 #include <pthread.h>
 #include <fstream>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "audio.h"
 #include "ekho_impl.h"
 
@@ -477,8 +478,13 @@ string Audio::genTempFilename() {
     tempFilePath = Audio::tempDirectory;
   }
 
+  // Include the PID: a static per-process counter makes every process
+  // start at ekho1, so concurrent synthesizers clobber each other's temp
+  // audio. The counter still disambiguates successive calls in one process.
   static int count = 0;
   count++;
+  tempFilePath.append(to_string(getpid()));
+  tempFilePath.append("_");
   tempFilePath.append(to_string(count));
 
   return tempFilePath;
