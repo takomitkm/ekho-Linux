@@ -50,6 +50,33 @@
 using namespace ekho;
 using namespace std;
 
+// Decode the single UTF-8 code point that makes up `text` for the
+// isolated-punctuation check. Returns true only when the whole string is one
+// valid code point; on a utf8cpp error it logs and returns false with code
+// reset to 0, so synth2() never replaces punctuation on a failed decode.
+bool EkhoImpl::decodeSingleUtf8CodePoint(const string& text, int& code) {
+  code = 0;
+  const char *c = text.c_str();
+  try {
+    code = utf8::next(c, c + text.length());
+  } catch (utf8::not_enough_room &) {
+    cerr << "synth2: incomplete UTF8 sequence" << endl;
+    return false;
+  } catch (utf8::invalid_utf8 &) {
+    cerr << "synth2: invalid UTF8 encoding" << endl;
+    return false;
+  } catch (utf8::invalid_code_point &) {
+    cerr << "synth2: invalid UTF8 code point" << endl;
+    return false;
+  }
+  if (*c != '\0') {
+    // Decoded a valid prefix, but the string is more than one code point.
+    code = 0;
+    return false;
+  }
+  return true;
+}
+
 // 这里返回给callback的pcm未经speed和pitch的调整
 int EkhoImpl::synth2(string text, SynthCallback* callback, void* userdata) {
   if (text.empty()) {
@@ -130,20 +157,9 @@ int EkhoImpl::synth2(string text, SynthCallback* callback, void* userdata) {
 
   // check punctuation
   if (mSpeakIsolatedPunctuation && !text.empty() && text.length() <= 3) {
-    const char *c = text.c_str();
     int code = 0;
-    bool decoded = false;
-    try {
-      code = utf8::next(c, c + text.length());
-      decoded = true;
-    } catch (utf8::not_enough_room &) {
-      cerr << "synth2: incomplete UTF8 sequence" << endl;
-    } catch (utf8::invalid_utf8 &) {
-      cerr << "synth2: invalid UTF8 encoding" << endl;
-    } catch (utf8::invalid_code_point &) {
-      cerr << "synth2: invalid UTF8 code point" << endl;
-    }
-    if (decoded && !*c && mDict.isPunctuationChar(code, EKHO_PUNC_ALL))
+    if (decodeSingleUtf8CodePoint(text, code) &&
+        mDict.isPunctuationChar(code, EKHO_PUNC_ALL))
       text = mDict.getPunctuationName(code);
   }
 
