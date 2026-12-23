@@ -129,16 +129,21 @@ int EkhoImpl::synth2(string text, SynthCallback* callback, void* userdata) {
   }
 
   // check punctuation
-  if (mSpeakIsolatedPunctuation && text.length() <= 3) {
+  if (mSpeakIsolatedPunctuation && !text.empty() && text.length() <= 3) {
     const char *c = text.c_str();
     int code = 0;
+    bool decoded = false;
     try {
       code = utf8::next(c, c + text.length());
+      decoded = true;
     } catch (utf8::not_enough_room &) {
+      cerr << "synth2: incomplete UTF8 sequence" << endl;
     } catch (utf8::invalid_utf8 &) {
+      cerr << "synth2: invalid UTF8 encoding" << endl;
     } catch (utf8::invalid_code_point &) {
+      cerr << "synth2: invalid UTF8 code point" << endl;
     }
-    if (!*c && mDict.isPunctuationChar(code, EKHO_PUNC_ALL))
+    if (decoded && !*c && mDict.isPunctuationChar(code, EKHO_PUNC_ALL))
       text = mDict.getPunctuationName(code);
   }
 

@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install deps
-        run: sudo apt-get update && sudo apt-get install -y g++ libsndfile1-dev
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
       - name: Compile repro
         run: |
           g++ -std=c++17 -Isrc -Ithird_party/utf8cpp \
@@ -26,6 +26,12 @@ jobs:
           /tmp/test_b14
           echo "PASS_EXIT=0" | tee repro-exit.txt
           echo "CONFIRMED: regression passes with fix in place"
+      - name: Full make check (includes test_character + test_ssml behaviour tiers)
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+          make check
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
