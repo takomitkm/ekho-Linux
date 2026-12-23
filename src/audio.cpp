@@ -21,6 +21,9 @@
  **************************************************************************/
 
 #include <iostream>
+#include <climits>
+#include <vector>
+#include <cstring>
 #include <string>
 #include <stdlib.h>
 #include <sndfile.h>
@@ -430,16 +433,22 @@ void Audio::play(const string& path) {
   }
 
   // sf_readf_short() reads frames; each frame holds sfinfo.channels samples.
-  // Allocate by samples, not frames: stereo used to overflow by 2x.
-  const int samples = (int)sfinfo.frames * sfinfo.channels;
+  // Allocate by samples (frames * channels) to avoid the stereo 2x overflow.
+  // SpeechdSynthCallback's second arg is a FRAME count (ekho_typedef.h:50),
+  // not a sample count, so pass framesRead.
+  const sf_count_t frames = sfinfo.frames;
+  const int channels = sfinfo.channels;
+  if (channels <= 0 || frames > INT_MAX / channels) {
+    sf_close(sndfile);
+    return;
+  }
+  const size_t samples = static_cast<size_t>(frames) * channels;
   short *pcm = new short[samples];
-  sf_count_t framesRead = sf_readf_short(sndfile, pcm, sfinfo.frames);
-  const int samplesRead = (int)framesRead * sfinfo.channels;
+  sf_count_t framesRead = sf_readf_short(sndfile, pcm, frames);
 
-  if (this->speechdSynthCallback) {
-    // The second arg is a sample count; use what was actually read so
-    // short reads never hand uninitialised tail to callers.
-    speechdSynthCallback(pcm, samplesRead, 16, sfinfo.channels, sfinfo.samplerate, 0);
+  if (this->speechdSynthCallback && framesRead > 0) {
+    speechdSynthCallback(pcm, static_cast<int>(framesRead), 16, channels,
+                         sfinfo.samplerate, 0);
   }
 
   delete[] pcm;
@@ -531,14 +540,37 @@ short* Audio::readPcmFromAudioFile(string filepath, int& size) {
     return nullptr;
   }
 
-  // Callers treat `size` as a sample count (see Audio::amplifyPcm), and
-  // sf_readf_short() writes frames*channels samples for stereo.
-  size = (int)sfinfo.frames * sfinfo.channels;
-  short* pcm = new short[size];
-
-  sf_readf_short(sndfile, pcm, size);
+  // Ekho's Sonic pipeline is mono (sonicCreateStream(samplerate, 1)) and
+  // both amplifyPcm() and SynthCallback count mono frames/samples. Read
+  // into a frames*channels buffer, then downmix to mono. Mono input is
+  // returned byte-for-byte unchanged.
+  const int channels = sfinfo.channels;
+  if (channels < 1 || channels > 2 || sfinfo.frames > INT_MAX) {
+    cerr << "Unsupported channel count or size in " << filepath << endl;
+    sf_close(sndfile);
+    size = 0;
+    return nullptr;
+  }
+  const int frames = static_cast<int>(sfinfo.frames);
+  const size_t interleavedSamples = static_cast<size_t>(frames) * channels;
+  std::vector<short> interleaved(interleavedSamples);
+  const sf_count_t framesRead = sf_readf_short(sndfile, interleaved.data(), frames);
   sf_close(sndfile);
-
+  if (framesRead <= 0) {
+    size = 0;
+    return nullptr;
+  }
+  size = static_cast<int>(framesRead);
+  short* pcm = new short[size];
+  if (channels == 1) {
+    memcpy(pcm, interleaved.data(), size * sizeof(short));
+  } else {
+    for (int i = 0; i < size; ++i) {
+      int sum = static_cast<int>(interleaved[2 * i]) +
+                static_cast<int>(interleaved[2 * i + 1]);
+      pcm[i] = static_cast<short>(sum / 2);
+    }
+  }
   return pcm;
 }
 
@@ -605,11 +637,30 @@ short* Audio::readPcmFromMp3File(string filepath, int& size) {
   }
   mpg123_close(this->mpg123Handle);
   totalBytes += readBytes;
-  size = totalBytes / 2;
-  // cerr << "size: " << size << endl;
-
-  return (short*)buffer;
-  return 0;
+  // mpg123_outblock() gives 16-bit signed samples; match the mono-frame
+  // contract of readPcmFromAudioFile() by downmixing stereo.
+  const size_t totalSamples = totalBytes / sizeof(short);
+  const int ch = channels;
+  if (ch < 1 || ch > 2 || encoding != MPG123_ENC_SIGNED_16) {
+    free(buffer);
+    size = 0;
+    return nullptr;
+  }
+  short* interleaved = reinterpret_cast<short*>(buffer);
+  const size_t frames = totalSamples / ch;
+  short* mono = new short[frames];
+  if (ch == 1) {
+    memcpy(mono, interleaved, frames * sizeof(short));
+  } else {
+    for (size_t i = 0; i < frames; ++i) {
+      int sum = static_cast<int>(interleaved[2 * i]) +
+                static_cast<int>(interleaved[2 * i + 1]);
+      mono[i] = static_cast<short>(sum / 2);
+    }
+  }
+  free(buffer);
+  size = static_cast<int>(frames);
+  return mono;
 #endif
 }
 

@@ -34,7 +34,7 @@ jobs:
           /tmp/test_b2 > /tmp/b2.out 2>&1
           cat /tmp/b2.out
           echo "PASS_EXIT=0" | tee repro-exit.txt
-          cp /tmp/b2.out repro-test-output.txt
+          cp /tmp/b2.out b2-test-output.txt
           echo "CONFIRMED: regression passes with fix in place"
       - name: Upload evidence
         if: always()
