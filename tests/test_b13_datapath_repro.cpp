@@ -52,7 +52,12 @@ int main() {
 
     // Only run the fallback assertions if the compiled-in path is absent;
     // otherwise that candidate legitimately wins before ./ekho-data.
-    const char* compiled = EKHO_DATA_PATH;
+    const char* compiled =
+#ifdef EKHO_DATA_PATH
+        EKHO_DATA_PATH;
+#else
+        "";
+#endif
     if (!is_dir(compiled)) {
         check("unset", nullptr, "ekho-data");
         check("empty", "", "ekho-data");
