@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <fstream>
+#include <memory>
 #include <iostream>
 #include <stdio.h>
 #include "character.h"
@@ -1337,7 +1338,7 @@ int Dict::loadEkhoDict(const char *path) {
   ifstream infile(path, ifstream::binary);
   Character c;
   list<Character> charList;
-  list<list<Character> > *wordList;
+  std::unique_ptr<list<list<Character> > > wordList;
   unsigned char lowbyte;
   unsigned int tmpInt;
   unsigned int code;
@@ -1407,7 +1408,7 @@ int Dict::loadEkhoDict(const char *path) {
     }
 
     if (wordCount > 0) {
-      wordList = new list<list<Character> >();
+      wordList.reset(new list<list<Character> >());
       for (int i = 0; i < wordCount; ++i) {
         // add a word
         charList.clear();
@@ -1467,7 +1468,7 @@ int Dict::loadEkhoDict(const char *path) {
       }
 
       // add word list
-      di->wordList = wordList;
+      di->wordList = wordList.release();
       // cout << endl; // debug code
     }  // end of if (wordCount > 0)
   }    // end of while (!infile.eof())

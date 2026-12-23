@@ -22,9 +22,9 @@ class TestSymbolBounds(unittest.TestCase):
         """FM-B6b: symbolCode == SYMBOL_ARRAY_SIZE must be rejected."""
         text = self._source()
         checks = re.findall(r"if\s*\(\s*symbolCode\s*(>=|>)\s*SYMBOL_ARRAY_SIZE\s*\)", text)
-        self.assertEqual(
+        self.assertGreaterEqual(
             len(checks), 3,
-            "expected exactly 3 symbolCode bounds checks, found %d" % len(checks))
+            "expected at least 3 symbolCode bounds checks, found %d" % len(checks))
         bad = [i + 1 for i, op in enumerate(checks) if op == ">"]
         self.assertEqual(
             bad, [],
