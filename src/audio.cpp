@@ -531,12 +531,14 @@ short* Audio::readPcmFromAudioFile(string filepath, int& size) {
   SNDFILE* sndfile = sf_open(filepath.c_str(), SFM_READ, &sfinfo);
   if (!sndfile) {
     cerr << "Fail to open " << filepath << endl;
+    size = 0;
     return nullptr;
   }
 
   if (sfinfo.frames <= 0) {
     cerr << filepath << " is empty." << endl;
     sf_close(sndfile);
+    size = 0;
     return nullptr;
   }
 
@@ -609,47 +611,92 @@ short* Audio::amplifyPcm(short* pcm, int size, float rate) {
 // It's caller's responsibility to delete return short space
 short* Audio::readPcmFromMp3File(string filepath, int& size) {
 #ifdef HAVE_MPG123
+  size = 0;
   this->initMp3Processor();
-
-  size_t blockSize = mpg123_outblock(this->mpg123Handle);
-  size_t bufferSize = blockSize;
-  unsigned char* buffer = (unsigned char*)malloc(bufferSize * sizeof(unsigned char));
-  unsigned char* bufferPtr = buffer;
-  int channels, encoding;
-  long rate;
-
-  mpg123_open(this->mpg123Handle, filepath.c_str());
-  mpg123_getformat(this->mpg123Handle, &rate, &channels, &encoding);
-  size_t readBytes = 0;
-  size_t totalBytes = 0;
-  int ret = 0;
-
-  while ((ret = mpg123_read(this->mpg123Handle, bufferPtr, blockSize, &readBytes)) != MPG123_DONE) {
-    if (readBytes != blockSize) {
-      cerr << "something wrong with mpg123_read: readBytes=" <<
-       readBytes << ", blockSize=" << blockSize << ", ret=" << ret <<
-       ", MPG123_DONE=" << MPG123_DONE << endl;
-    }
-    bufferSize += blockSize;
-    buffer = (unsigned char*)realloc(buffer, bufferSize * sizeof(unsigned char*));
-    bufferPtr = buffer + blockSize;
-    totalBytes += readBytes;
-  }
-  mpg123_close(this->mpg123Handle);
-  totalBytes += readBytes;
-  // mpg123_outblock() gives 16-bit signed samples; match the mono-frame
-  // contract of readPcmFromAudioFile() by downmixing stereo.
-  const size_t totalSamples = totalBytes / sizeof(short);
-  const int ch = channels;
-  if (ch < 1 || ch > 2 || encoding != MPG123_ENC_SIGNED_16) {
-    free(buffer);
-    size = 0;
+  if (!this->mpg123Handle) {
     return nullptr;
   }
-  short* interleaved = reinterpret_cast<short*>(buffer);
-  const size_t frames = totalSamples / ch;
+  if (mpg123_open(this->mpg123Handle, filepath.c_str()) != MPG123_OK) {
+    cerr << "Fail to open MP3 file " << filepath << endl;
+    return nullptr;
+  }
+
+  long rate = 0;
+  int channels = 0;
+  int encoding = 0;
+  if (mpg123_getformat(this->mpg123Handle, &rate, &channels, &encoding) != MPG123_OK ||
+      channels < 1 || channels > 2 || encoding != MPG123_ENC_SIGNED_16) {
+    cerr << "Unsupported MP3 format in " << filepath << " (channels=" << channels
+         << ", encoding=" << encoding << ")" << endl;
+    mpg123_close(this->mpg123Handle);
+    return nullptr;
+  }
+
+  // Decode every block into an accumulating buffer, in order: mpg123_read()
+  // can return partial blocks (the last one, and at format changes), so each
+  // read must be appended at the current end — never at a fixed offset.
+  const size_t frameBytes = sizeof(short) * static_cast<size_t>(channels);
+  const size_t blockSize = mpg123_outblock(this->mpg123Handle);
+  std::vector<unsigned char> block(blockSize);
+  std::vector<unsigned char> buffer;
+  bool failed = false;
+
+  for (;;) {
+    size_t readBytes = 0;
+    int ret = mpg123_read(this->mpg123Handle, block.data(), blockSize, &readBytes);
+    if (readBytes > 0) {
+      // The downmixed mono frame count must fit in the int size out-param.
+      if ((buffer.size() + readBytes) / frameBytes > static_cast<size_t>(INT_MAX)) {
+        cerr << "MP3 file too large: " << filepath << endl;
+        failed = true;
+        break;
+      }
+      buffer.insert(buffer.end(), block.begin(), block.begin() + readBytes);
+    }
+    if (ret == MPG123_DONE) {
+      break;
+    }
+    if (ret == MPG123_NEW_FORMAT) {
+      // mpg123 reports a mid-stream format switch; accept only the same
+      // 16-bit 1-2 channel layout this mono-frame contract supports.
+      long newRate = 0;
+      int newChannels = 0;
+      int newEncoding = 0;
+      if (mpg123_getformat(this->mpg123Handle, &newRate, &newChannels, &newEncoding) != MPG123_OK ||
+          newChannels != channels || newEncoding != encoding) {
+        cerr << "Unsupported MP3 format change in " << filepath << endl;
+        failed = true;
+        break;
+      }
+      continue;
+    }
+    if (ret != MPG123_OK) {
+      cerr << "Fail to read MP3 file " << filepath << " (ret=" << ret << ")" << endl;
+      failed = true;
+      break;
+    }
+    if (readBytes == 0) {
+      // MPG123_OK without progress would spin forever.
+      break;
+    }
+  }
+  mpg123_close(this->mpg123Handle);
+  if (failed) {
+    return nullptr;
+  }
+  if (buffer.size() % frameBytes != 0) {
+    cerr << "Truncated MP3 frame in " << filepath << endl;
+    return nullptr;
+  }
+
+  // Match the mono-frame contract of readPcmFromAudioFile() by downmixing.
+  const size_t frames = buffer.size() / frameBytes;
+  if (frames > static_cast<size_t>(INT_MAX)) {
+    return nullptr;
+  }
+  const short* interleaved = reinterpret_cast<const short*>(buffer.data());
   short* mono = new short[frames];
-  if (ch == 1) {
+  if (channels == 1) {
     memcpy(mono, interleaved, frames * sizeof(short));
   } else {
     for (size_t i = 0; i < frames; ++i) {
@@ -658,9 +705,11 @@ short* Audio::readPcmFromMp3File(string filepath, int& size) {
       mono[i] = static_cast<short>(sum / 2);
     }
   }
-  free(buffer);
   size = static_cast<int>(frames);
   return mono;
+#else
+  size = 0;
+  return nullptr;
 #endif
 }
 
