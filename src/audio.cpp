@@ -691,7 +691,8 @@ short* Audio::readPcmFromMp3File(string filepath, int& size) {
 
   // Match the mono-frame contract of readPcmFromAudioFile() by downmixing.
   const size_t frames = buffer.size() / frameBytes;
-  if (frames > static_cast<size_t>(INT_MAX)) {
+  if (frames == 0 || frames > static_cast<size_t>(INT_MAX)) {
+    // Empty input is the same error as an empty WAV: nullptr with size 0.
     return nullptr;
   }
   const short* interleaved = reinterpret_cast<const short*>(buffer.data());
