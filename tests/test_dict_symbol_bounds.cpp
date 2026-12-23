@@ -18,7 +18,12 @@
  */
 #include "check.h"
 
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>   // mkdtemp, rmdir
+
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <sstream>
@@ -35,11 +40,29 @@ void put16(std::vector<unsigned char>& b, unsigned int v) {
     b.push_back(static_cast<unsigned char>(v & 0xff));
     b.push_back(static_cast<unsigned char>((v >> 8) & 0xff));
 }
-bool writeFile(const char* path, const std::vector<unsigned char>& b) {
+// Write the fixture and PROVE it reached storage: close the stream explicitly
+// and re-check the fail bit after close (out.good() before close only means the
+// data hit the streambuf, not the disk), then confirm the on-disk size. The
+// caller aborts the case when this returns false, so a broken fixture can never
+// masquerade as a pass by reading back some stale file.
+bool writeFile(const std::string& path, const std::vector<unsigned char>& b) {
     std::ofstream out(path, std::ios::binary);
+    if (!out.is_open()) return false;
     out.write(reinterpret_cast<const char*>(b.data()),
               static_cast<std::streamsize>(b.size()));
-    return out.good();
+    out.flush();
+    out.close();
+    if (out.fail()) return false;
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 &&
+           st.st_size == static_cast<off_t>(b.size());
+}
+// Per-run fixture directory so two concurrent builds cannot overwrite each
+// other's b6b-*.dict files (the old fixed /tmp/b6b-*.dict names collided).
+std::string makeFixtureDir() {
+    char tmpl[] = "/tmp/b6b-XXXXXX";
+    const char* made = mkdtemp(tmpl);
+    return made ? std::string(made) : std::string();
 }
 }  // namespace
 
@@ -60,18 +83,25 @@ static std::string captureCerr(int (*fn)(void*), void* arg) {
 int main() {
     const unsigned int LIMIT = Dict::SYMBOL_ARRAY_SIZE;  // 16384
 
+    const std::string dir = makeFixtureDir();
+    if (dir.empty()) {
+        std::fprintf(stderr, "FATAL: cannot create isolated fixture dir\n");
+        return 1;
+    }
+
     // ---- Case 1: main record symbolCode == LIMIT -> rejected by bounds check
     {
         std::vector<unsigned char> b;
         put16(b, 0x4E00); put16(b, LIMIT); put16(b, 0);
-        EK_CHECK(writeFile("/tmp/b6b-main.dict", b));
+        const std::string p = dir + "/main.dict";
+        EK_CHECK(writeFile(p, b));
         g_dict.reset(new Dict());
-        g_path = "/tmp/b6b-main.dict";
+        g_path = p;
         std::string err = captureCerr(runLoad, nullptr);
         EK_EQ(g_rc, -1);
         EK_CHECK(err.find("Corrupted dictionary") != std::string::npos);
         EK_CHECK(err.find("16384") != std::string::npos);  // exact bad value
-        std::remove("/tmp/b6b-main.dict");
+        std::remove(p.c_str());
     }
 
     // ---- Case 2: word-internal symbolCode == LIMIT -> rejected by bounds check
@@ -81,27 +111,29 @@ int main() {
         put16(b, 0x4E00); put16(b, 0); put16(b, 1);
         put16(b, 1);              // charCount = 1
         put16(b, 0x4E01); put16(b, LIMIT);
-        EK_CHECK(writeFile("/tmp/b6b-word.dict", b));
+        const std::string p = dir + "/word.dict";
+        EK_CHECK(writeFile(p, b));
         g_dict.reset(new Dict());
-        g_path = "/tmp/b6b-word.dict";
+        g_path = p;
         std::string err = captureCerr(runLoad, nullptr);
         EK_EQ(g_rc, -1);
         EK_CHECK(err.find("Corrupted dictionary") != std::string::npos);
         EK_CHECK(err.find("16384") != std::string::npos);  // exact bad value
-        std::remove("/tmp/b6b-word.dict");
+        std::remove(p.c_str());
     }
 
     // ---- Case 3: highest legal symbolCode (LIMIT - 1) accepted, no message
     {
         std::vector<unsigned char> b;
         put16(b, 0x4E00); put16(b, LIMIT - 1); put16(b, 0);
-        EK_CHECK(writeFile("/tmp/b6b-ok.dict", b));
+        const std::string p = dir + "/ok.dict";
+        EK_CHECK(writeFile(p, b));
         g_dict.reset(new Dict());
-        g_path = "/tmp/b6b-ok.dict";
+        g_path = p;
         std::string err = captureCerr(runLoad, nullptr);
         EK_EQ(g_rc, 0);
         EK_CHECK(err.find("Corrupted dictionary") == std::string::npos);
-        std::remove("/tmp/b6b-ok.dict");
+        std::remove(p.c_str());
     }
 
     // ---- Case 4 (mutation detector / fixture-truncation control): a truncated
@@ -113,15 +145,17 @@ int main() {
         std::vector<unsigned char> b;
         put16(b, 0x4E00); put16(b, 0); put16(b, 1);
         put16(b, 1);              // charCount=1 then EOF: no symbol byte
-        EK_CHECK(writeFile("/tmp/b6b-trunc.dict", b));
+        const std::string p = dir + "/trunc.dict";
+        EK_CHECK(writeFile(p, b));
         g_dict.reset(new Dict());
-        g_path = "/tmp/b6b-trunc.dict";
+        g_path = p;
         std::string err = captureCerr(runLoad, nullptr);
         EK_EQ(g_rc, -1);
         EK_CHECK(err.find("65535") != std::string::npos);
         EK_CHECK(err.find("16384") == std::string::npos);
-        std::remove("/tmp/b6b-trunc.dict");
+        std::remove(p.c_str());
     }
 
+    rmdir(dir.c_str());
     return summary("test_dict_symbol_bounds");
 }

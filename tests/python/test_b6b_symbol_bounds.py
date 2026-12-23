@@ -32,12 +32,29 @@ class TestSymbolBounds(unittest.TestCase):
             "mKaSymbolArray[SYMBOL_ARRAY_SIZE] (one past the end)" % bad)
 
     def test_array_size_matches_guard(self):
-        """The guard must track the declared array size, not a stale constant."""
+        """SYMBOL_ARRAY_SIZE must not exceed what a 16-bit index can address.
+
+        SYMBOL_ARRAY_SIZE is the element count of mSymbolArray / mKaSymbolArray,
+        both subscripted by a 16-bit unsigned index: SymbolCode::code and
+        SymbolLetter::index are unsigned short, so the largest value is 65535.
+        An array of N elements is fully addressable when N-1 <= 65535, i.e.
+        N <= 65536. The old assertion used N < 65536 (max 65535), which is one
+        too strict at the boundary: exactly 65536 elements are legal and every
+        index 0..65535 is reachable. Index 0 is reserved as "absent" (see
+        getSymbolCode), which lowers the count of usable *slots* but not the
+        addressable maximum, so the bound on the array size stays <= 65536.
+        There is no format-reserved code at 65535: that value only appears
+        spuriously when the loader reads an EOF byte, and every code in
+        [SYMBOL_ARRAY_SIZE, 65535] is rejected by the >= guard regardless.
+        """
         header = (ROOT / "src" / "ekho_dict.h").read_text(encoding="utf-8")
         m = re.search(r"SYMBOL_ARRAY_SIZE\s*=\s*(\d+)", header)
         self.assertIsNotNone(m, "SYMBOL_ARRAY_SIZE not found in ekho_dict.h")
         size = int(m.group(1))
-        self.assertLess(size, 65536, "16-bit SymbolLetter::index cannot address >=65536")
+        self.assertLessEqual(
+            size, 65536,
+            "unsigned-short index addresses 0..65535, so an array of at most "
+            "65536 elements is subscriptable; a larger size would be unreachable")
 
     @staticmethod
     def _source():
