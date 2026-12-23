@@ -1,11 +1,11 @@
-/* B1 repro: Audio::readShortFrames() stereo expansion writes one frame past
- * the caller's buffer when sonic returns a full read (monoSize==size/2).
- * Upstream loop starts at i=monoSize; fixed loop starts at monoSize-1.
- * The test fills sonic with size/2 mono frames, calls readShortFrames with a
- * canary tail, and asserts the canary is untouched. Reverted fix -> red.
+/* B1 regression: Audio::readShortFrames() stereo expansion must stay within
+ * the caller's declared size and duplicate each mono sample into both channels.
+ * Upstream's loop started at i=monoSize, writing buffer[size] and [size+1]
+ * when sonic returned a full read (monoSize==size/2).
+ * Canary bytes sit just past `size` (still inside the vector allocation) to
+ * detect logical out-of-bounds writes without ASan; CI also builds with ASan.
  */
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
 #include "audio.h"
@@ -14,23 +14,37 @@
 using ekho::Audio;
 
 int main() {
-    std::printf("B1: readShortFrames must not write past the buffer\n");
+    std::printf("B1: readShortFrames full read + canary + output content\n");
     std::fflush(stdout);
 
     Audio a;
+    a.setInputSampleRate(44100);
     a.initProcessor(44100, 2);
     if (!a.processorStream) { std::fprintf(stderr, "FAIL: no sonic stream\n"); return 1; }
 
     const int size = 64;                // caller buffer shorts
     const int mono = size / 2;          // 32 mono frames -> full read
-    std::vector<short> src(mono, 1000);
+    std::vector<short> src(mono);
+    for (int i = 0; i < mono; ++i) src[i] = static_cast<short>(1000 + i);
     sonicWriteShortToStream(a.processorStream, src.data(), mono);
+    sonicFlushStream(a.processorStream);   // do not depend on real-time buffering
 
     std::vector<short> buf(size + 4, 0);
     const short CANARY = 0x1234;
     for (int i = size; i < size + 4; i++) buf[i] = CANARY;
 
     int got = a.readShortFrames(buf.data(), size);
+    if (got != size) {
+        std::fprintf(stderr, "FAIL: expected %d samples, got %d\n", size, got);
+        return 1;
+    }
+    for (int i = 0; i < mono; ++i) {
+        if (buf[2 * i] != src[i] || buf[2 * i + 1] != src[i]) {
+            std::fprintf(stderr, "FAIL: stereo[%d]=(%d,%d), expected (%d,%d)\n",
+                         i, buf[2 * i], buf[2 * i + 1], src[i], src[i]);
+            return 1;
+        }
+    }
     for (int i = size; i < size + 4; i++) {
         if (buf[i] != CANARY) {
             std::fprintf(stderr,
@@ -39,6 +53,6 @@ int main() {
             return 1;
         }
     }
-    std::printf("PASS: canary intact, got=%d\n", got);
+    std::printf("PASS: got=%d, stereo content intact, canary intact\n", got);
     return 0;
 }
