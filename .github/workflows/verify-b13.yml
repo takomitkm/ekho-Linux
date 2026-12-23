@@ -31,8 +31,10 @@ jobs:
           /tmp/test_b13 > /tmp/b13.out 2>&1
           cat /tmp/b13.out
           echo "PASS_EXIT=0" | tee repro-exit.txt
-          cp /tmp/b13.out repro-test-output.txt
+          cp /tmp/b13.out b13-test-output.txt
           echo "CONFIRMED: regression passes with fix in place"
+      - name: Full make check
+        run: make check
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

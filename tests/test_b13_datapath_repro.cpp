@@ -1,29 +1,74 @@
-/* B13 repro: empty EKHO_DATA_PATH must be treated as unset (fallback search).
- * Failure mode: upstream getDefaultDataPath() uses `if (!path)`; getenv("")
- * returns a non-null empty string, so the branch is skipped and "" returned,
- * leaving the engine with no voice-data path at all.
- * The test constructs a Dict (no voice data needed) and asserts mDataPath is
- * non-empty when EKHO_DATA_PATH="".
+/* B13 regression: getDefaultDataPath() must treat an empty EKHO_DATA_PATH as
+ * unset and fall back to the search list, while still honouring an explicit
+ * valid directory. Runs inside an isolated mkdtemp() cwd so the outcome does
+ * not depend on the machine's voice data or cwd.
  */
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "ekho_dict.h"
 
 using ekho::Dict;
 
-int main() {
-    std::printf("B13: empty EKHO_DATA_PATH must fall back\n");
-    std::fflush(stdout);
-    if (setenv("EKHO_DATA_PATH", "", 1) != 0) { std::perror("setenv"); return 1; }
+static bool is_dir(const char* p) {
+    struct stat st;
+    return p && stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
 
-    Dict d;
-    if (d.mDataPath.empty()) {
-        std::fprintf(stderr,
-            "FAIL: empty EKHO_DATA_PATH returned empty path (fallback skipped)\n");
-        return 1;
+int main() {
+    std::printf("B13: EKHO_DATA_PATH fallback scenarios (isolated cwd)\n");
+    std::fflush(stdout);
+
+    char tmpl[] = "/tmp/ekho-b13-XXXXXX";
+    char* root = mkdtemp(tmpl);
+    if (!root) { std::perror("mkdtemp"); return 1; }
+    std::string dataDir = std::string(root) + "/ekho-data";
+    std::string explicitDir = std::string(root) + "/explicit";
+    if (mkdir(dataDir.c_str(), 0755) != 0 || mkdir(explicitDir.c_str(), 0755) != 0) {
+        std::perror("mkdir"); return 1;
     }
-    std::printf("PASS: fell back to '%s'\n", d.mDataPath.c_str());
+    char cwd[4096];
+    if (!getcwd(cwd, sizeof(cwd))) { std::perror("getcwd"); return 1; }
+    if (chdir(root) != 0) { std::perror("chdir"); return 1; }
+
+    int failures = 0;
+    auto check = [&](const char* label, const char* envVal, const std::string& want) {
+        if (envVal) setenv("EKHO_DATA_PATH", envVal, 1);
+        else unsetenv("EKHO_DATA_PATH");
+        std::unique_ptr<Dict> d(new Dict());  // heap: Dict is large
+        if (d->mDataPath != want) {
+            std::fprintf(stderr, "FAIL [%s]: got '%s', want '%s'\n",
+                         label, d->mDataPath.c_str(), want.c_str());
+            ++failures;
+        } else {
+            std::printf("PASS [%s]: '%s'\n", label, d->mDataPath.c_str());
+        }
+    };
+
+    // Only run the fallback assertions if the compiled-in path is absent;
+    // otherwise that candidate legitimately wins before ./ekho-data.
+    const char* compiled = EKHO_DATA_PATH;
+    if (!is_dir(compiled)) {
+        check("unset", nullptr, "ekho-data");
+        check("empty", "", "ekho-data");
+    } else {
+        std::printf("SKIP [unset/empty]: compiled-in path '%s' exists in this environment\n", compiled);
+    }
+    check("explicit valid", explicitDir.c_str(), explicitDir);
+    if (!is_dir(compiled)) {
+        check("explicit nonexistent", "/tmp/ekho-b13-does-not-exist", "ekho-data");
+    }
+
+    chdir(cwd);
+    rmdir(dataDir.c_str());
+    rmdir(explicitDir.c_str());
+    rmdir(root);
+    if (failures) { std::fprintf(stderr, "FAIL: %d scenario(s)\n", failures); return 1; }
+    std::printf("PASS: all B13 scenarios\n");
     return 0;
 }
