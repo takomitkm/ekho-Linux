@@ -52,6 +52,7 @@ int main() {
   // the tags reached the engine and were read aloud. Real SSML always
   // carries version/xml:lang (found 2026-11-05, fixed 2026-11-06).
   EK_STREQ(Ssml::stripTags("<speak version=\"1.0\">\xE4\xBD\xA0\xE5\xA5\xBD</speak>"), "\xE4\xBD\xA0\xE5\xA5\xBD");
+  EK_STREQ(Ssml::stripTags("<speak version=\"1.0\" xml:lang=\"zh-CN\">\xE4\xBD\xA0\xE5\xA5\xBD</speak>"), "\xE4\xBD\xA0\xE5\xA5\xBD");
   // Two <speak> blocks used to pair the first opener with the LAST closer
   // and mangle what is between; tags are removed positionally now.
   EK_STREQ(Ssml::stripTags("<speak>a</speak><speak>b</speak>"), "ab");
