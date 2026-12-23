@@ -400,6 +400,10 @@ int Ekho::request(string ip, int port, Command cmd, string text,
 
 short* Ekho::synth3(string text, int& samples) {
   string filepath = Audio::genTempFilename();
+  if (filepath.empty()) {
+    samples = 0;
+    return nullptr;
+  }
   this->m_pImpl->saveWav(text, filepath);
 
   FILE *f = fopen(filepath.c_str(), "rb+");

@@ -458,7 +458,7 @@ short* EkhoImpl::getPcmFromPiperServer(const string& text, int& size, int port) 
   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, postData.length());
 
   // 4. Set response callback
-  string tmpFilePath = Audio::genTempFilename() + ".wav";
+  string tmpFilePath = Audio::genTempFilename();
   std::ofstream wavfile(tmpFilePath, std::ios::binary); // 必须加 binary
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteToFile);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wavfile);

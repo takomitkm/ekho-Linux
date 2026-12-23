@@ -467,27 +467,29 @@ std::string Audio::getTempDir()
 // generate temp filename
 // to be improve...
 string Audio::genTempFilename() {
-  string tempFilePath;
-  if (Audio::tempDirectory.empty()) {
-    // Upstream hardcoded "\\TEMP\\ekho" for its MSVC build. That is a folder
-    // named TEMP in the root of the current drive, which does not exist on a
-    // normal Windows install, so every fopen() below failed and each syllable
-    // decoded to silence. Use getTempDir() (%TEMP%) on every platform instead.
-    tempFilePath = Audio::getTempDir() + "ekho";
-  } else {
-    tempFilePath = Audio::tempDirectory;
+  // Atomically create a unique temp file. A static counter + PID is not safe:
+  // the counter is a data race under threads, and PIDs are reused. mkstemp()
+  // creates the file with O_EXCL and 0600 permissions before returning its
+  // name, so concurrent processes/threads cannot collide.
+  string dir = Audio::tempDirectory.empty()
+      ? Audio::getTempDir()
+      : Audio::tempDirectory;
+  if (dir.empty()) {
+    cerr << "Audio::genTempFilename: no temp directory" << endl;
+    return "";
   }
+  if (dir.back() != '/') dir += '/';
+  string pattern = dir + "ekhoXXXXXX";
+  std::vector<char> buf(pattern.begin(), pattern.end());
+  buf.push_back('\0');
 
-  // Include the PID: a static per-process counter makes every process
-  // start at ekho1, so concurrent synthesizers clobber each other's temp
-  // audio. The counter still disambiguates successive calls in one process.
-  static int count = 0;
-  count++;
-  tempFilePath.append(to_string(getpid()));
-  tempFilePath.append("_");
-  tempFilePath.append(to_string(count));
-
-  return tempFilePath;
+  int fd = mkstemp(buf.data());
+  if (fd == -1) {
+    cerr << "Audio::genTempFilename: mkstemp failed: " << strerror(errno) << endl;
+    return "";
+  }
+  close(fd);
+  return string(buf.data());
 }
 
 void Audio::setTempDirectory(string dir) {

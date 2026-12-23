@@ -101,14 +101,14 @@ int EkhoImpl::startServer(int port) {
       this->setSpeed(buffer[1]);
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
-      tmpfile = Audio::genTempFilename() + ".ogg";
+      tmpfile = Audio::genTempFilename();
       this->saveOgg(buffer + 4, tmpfile);
     } else if (buffer[0] == GETPHONSYMBOLS) {
       // get phonetic symbos of text
       if (EkhoImpl::mDebug) {
         cerr << "cmd=GETPHONSYMBOLS, text=" << buffer + 1 << endl;
       }
-      tmpfile = Audio::genTempFilename() + ".sym";
+      tmpfile = Audio::genTempFilename();
       list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
       ofstream fs;
       fs.open(tmpfile.c_str());
@@ -127,7 +127,7 @@ int EkhoImpl::startServer(int port) {
       this->setSpeed(buffer[1]);
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
-      tmpfile = Audio::genTempFilename() + ".mp3";
+      tmpfile = Audio::genTempFilename();
     }
 
     FILE *tmpf = fopen(tmpfile.c_str(), "rb");
