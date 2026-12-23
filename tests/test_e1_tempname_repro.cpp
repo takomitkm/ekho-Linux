@@ -13,12 +13,15 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <sndfile.h>
 
 #include "audio.h"
 
@@ -126,6 +129,42 @@ int main() {
         }
         std::remove(p.c_str());
     }
+    // Regression for the E1 suffix removal: a temporary WAV created by
+    // genTempFilename() has no ".mp3" suffix and its random last char can be
+    // '3'. readPcmFromAudioFile() must not route it to the MP3 decoder just
+    // because of the last character (it used to test filepath.back() == '3').
+    {
+        const char* wavPath = "/tmp/e1-wav-name-ends-3";
+        SF_INFO si;
+        std::memset(&si, 0, sizeof si);
+        si.samplerate = 44100;
+        si.channels = 1;
+        si.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
+        SNDFILE* sf = sf_open(wavPath, SFM_WRITE, &si);
+        if (!sf) {
+            std::fprintf(stderr, "FAIL: cannot create WAV fixture\n");
+            ++failures;
+        } else {
+            short data[100];
+            for (int i = 0; i < 100; ++i) data[i] = static_cast<short>(i);
+            sf_writef_short(sf, data, 100);
+            sf_close(sf);
+            Audio a;
+            int size = -1;
+            short* pcm = a.readPcmFromAudioFile(wavPath, size);
+            if (!pcm || size != 100) {
+                std::fprintf(stderr,
+                    "FAIL: WAV path ending in '3' was misrouted (pcm=%p size=%d)\n",
+                    (void*)pcm, size);
+                ++failures;
+            } else {
+                std::printf("PASS: WAV path ending in '3' read as WAV (size=%d)\n", size);
+            }
+            delete[] pcm;
+            std::remove(wavPath);
+        }
+    }
+
     if (failures) {
         std::fprintf(stderr, "FAIL: %d failure group(s)\n", failures);
         return 1;

@@ -516,8 +516,15 @@ short* Audio::readPcmFromAudioFile(string filepath, int& size) {
     return nullptr;
   }
 
-  if (filepath.back() == '3') {
-    // SNDFILE默认配置下不支持MP3: http://www.mega-nerd.com/libsndfile/FAQ.html#Q020
+  // libsndfile here cannot read MP3, so MP3 files take the mpg123 path.
+  // Detect them by the ".mp3" suffix — not by the last character: after E1,
+  // genTempFilename() returns mkstemp names ("ekhoXXXXXX") whose random last
+  // char can be '3' (~1/62), which used to misroute a temporary WAV to the
+  // MP3 decoder and silently return nullptr.
+  const string mp3Suffix(".mp3");
+  if (filepath.size() >= mp3Suffix.size() &&
+      filepath.compare(filepath.size() - mp3Suffix.size(), mp3Suffix.size(),
+                       mp3Suffix) == 0) {
     return this->readPcmFromMp3File(filepath, size);
   }
 
