@@ -104,6 +104,8 @@ int EkhoImpl::startServer(int port) {
       tmpfile = Audio::genTempFilename();
       if (!tmpfile.empty()) {
         this->saveOgg(buffer + 4, tmpfile);
+      } else {
+        cerr << "SAVEOGG: genTempFilename returned empty path" << endl;
       }
     } else if (buffer[0] == GETPHONSYMBOLS) {
       // get phonetic symbos of text
@@ -115,11 +117,20 @@ int EkhoImpl::startServer(int port) {
         list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
         ofstream fs;
         fs.open(tmpfile.c_str());
-        for (list<PhoneticSymbol *>::iterator li = phons.begin();
-             li != phons.end(); ++li) {
-          fs << (*li)->symbol << " ";
+        if (fs.is_open()) {
+          for (list<PhoneticSymbol *>::iterator li = phons.begin();
+               li != phons.end(); ++li) {
+            fs << (*li)->symbol << " ";
+          }
+          fs.close();
+          if (fs.fail()) {
+            cerr << "Fail to write phonetic symbols to " << tmpfile << endl;
+          }
+        } else {
+          cerr << "Fail to open temp file for phonetic symbols: " << tmpfile << endl;
         }
-        fs.close();
+      } else {
+        cerr << "GETPHONSYMBOLS: genTempFilename returned empty path" << endl;
       }
     } else {
       // get audio data in MP3 format (default)
@@ -132,9 +143,14 @@ int EkhoImpl::startServer(int port) {
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
       tmpfile = Audio::genTempFilename();
+      if (tmpfile.empty()) {
+        cerr << "SAVEMP3: genTempFilename returned empty path" << endl;
+      }
     }
 
-    FILE *tmpf = fopen(tmpfile.c_str(), "rb");
+    // Never fopen an empty path (genTempFilename failed): skip the response
+    // so a temp-path creation failure cannot silently become an empty 200.
+    FILE *tmpf = tmpfile.empty() ? nullptr : fopen(tmpfile.c_str(), "rb");
 
     if (tmpf) {
       int size = 0;

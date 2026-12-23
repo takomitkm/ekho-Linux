@@ -35,10 +35,13 @@
 #include <thread>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
+#include <new>
+// config.h defines ENABLE_CURL; it must precede the guard that tests it.
+#include "config.h"
 #ifdef ENABLE_CURL
 #include <curl/curl.h>
 #endif
-#include "config.h"
 #include "ekho.h"
 #include "ekho_dict.h"
 #include "ekho_impl.h"
@@ -409,15 +412,52 @@ short* Ekho::synth3(string text, int& samples) {
   FILE *f = fopen(filepath.c_str(), "rb+");
   short *pcm = nullptr;
   if (f) {
-    fseek(f, 0L, SEEK_END);
-    long filesize = ftell(f); // get file size
-    if (filesize > 44) {
-      samples = (filesize - 44) / 2;
-      fseek(f, 44L ,SEEK_SET); // skip 44 bytes header in WAV file
-      pcm = new short[samples]; // allocate the read buf
-      fread(pcm, 2, samples, f);
+    // Every failure path below must leave samples = 0, return no partially
+    // filled buffer, close the file, and let the temp file be removed.
+    bool ok = true;
+    if (fseek(f, 0L, SEEK_END) != 0) {
+      ok = false;
+    }
+    long filesize = ok ? ftell(f) : -1L;
+    if (!ok || filesize < 0) {
+      ok = false;
+    }
+    // A WAV is a 44-byte header plus PCM data; the data region must be a whole
+    // number of 16-bit samples and the sample count must fit in int.
+    if (ok && filesize <= 44) {
+      ok = false;  // no PCM payload
+    }
+    long long dataBytes = ok ? static_cast<long long>(filesize) - 44 : 0;
+    if (ok && (dataBytes % 2) != 0) {
+      ok = false;  // PCM byte count not divisible by sizeof(short)
+    }
+    long long sampleCount = ok ? dataBytes / 2 : 0;
+    if (ok && (sampleCount <= 0 || sampleCount > std::numeric_limits<int>::max())) {
+      ok = false;  // does not fit the int out-parameter
+    }
+    if (ok && fseek(f, 44L, SEEK_SET) != 0) {
+      ok = false;  // cannot rewind to the data region
+    }
+    if (ok) {
+      pcm = new (std::nothrow) short[static_cast<size_t>(sampleCount)];
+      if (!pcm) {
+        ok = false;
+      } else {
+        size_t want = static_cast<size_t>(sampleCount);
+        size_t got = fread(pcm, sizeof(short), want, f);
+        if (got != want) {
+          // A short read would leave the tail uninitialized; reject the whole
+          // read rather than return undefined PCM.
+          delete[] pcm;
+          pcm = nullptr;
+          ok = false;
+        }
+      }
     }
     fclose(f);
+    if (ok && pcm) {
+      samples = static_cast<int>(sampleCount);
+    }
   }
   // The temp file exists from genTempFilename() on; always remove it, even
   // when fopen() above failed.
