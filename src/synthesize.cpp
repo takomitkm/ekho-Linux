@@ -459,6 +459,14 @@ short* EkhoImpl::getPcmFromPiperServer(const string& text, int& size, int port) 
 
   // 4. Set response callback
   string tmpFilePath = Audio::genTempFilename();
+  if (tmpFilePath.empty()) {
+      // genTempFilename() returns "" when mkstemp() failed: there is no file
+      // to write the response into or read back from.
+      size = 0;
+      curl_slist_free_all(headers);
+      curl_easy_cleanup(curl);
+      return nullptr;
+  }
   std::ofstream wavfile(tmpFilePath, std::ios::binary); // 必须加 binary
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteToFile);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wavfile);

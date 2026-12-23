@@ -399,9 +399,9 @@ int Ekho::request(string ip, int port, Command cmd, string text,
 }
 
 short* Ekho::synth3(string text, int& samples) {
+  samples = 0;
   string filepath = Audio::genTempFilename();
   if (filepath.empty()) {
-    samples = 0;
     return nullptr;
   }
   this->m_pImpl->saveWav(text, filepath);
@@ -418,9 +418,10 @@ short* Ekho::synth3(string text, int& samples) {
       fread(pcm, 2, samples, f);
     }
     fclose(f);
-
-    remove(filepath.c_str());
   }
+  // The temp file exists from genTempFilename() on; always remove it, even
+  // when fopen() above failed.
+  remove(filepath.c_str());
 
   return pcm;
 }

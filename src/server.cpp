@@ -102,21 +102,25 @@ int EkhoImpl::startServer(int port) {
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
       tmpfile = Audio::genTempFilename();
-      this->saveOgg(buffer + 4, tmpfile);
+      if (!tmpfile.empty()) {
+        this->saveOgg(buffer + 4, tmpfile);
+      }
     } else if (buffer[0] == GETPHONSYMBOLS) {
       // get phonetic symbos of text
       if (EkhoImpl::mDebug) {
         cerr << "cmd=GETPHONSYMBOLS, text=" << buffer + 1 << endl;
       }
       tmpfile = Audio::genTempFilename();
-      list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
-      ofstream fs;
-      fs.open(tmpfile.c_str());
-      for (list<PhoneticSymbol *>::iterator li = phons.begin();
-           li != phons.end(); ++li) {
-        fs << (*li)->symbol << " ";
+      if (!tmpfile.empty()) {
+        list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
+        ofstream fs;
+        fs.open(tmpfile.c_str());
+        for (list<PhoneticSymbol *>::iterator li = phons.begin();
+             li != phons.end(); ++li) {
+          fs << (*li)->symbol << " ";
+        }
+        fs.close();
       }
-      fs.close();
     } else {
       // get audio data in MP3 format (default)
       if (EkhoImpl::mDebug) {
