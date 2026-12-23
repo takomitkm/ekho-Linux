@@ -69,7 +69,13 @@ bool EkhoImpl::decodeSingleUtf8CodePoint(const string& text, int& code) {
     cerr << "synth2: invalid UTF8 code point" << endl;
     return false;
   }
-  if (*c != '\0') {
+  // The string is a single code point only if the decoder consumed the WHOLE
+  // range, not merely hit a NUL byte. Testing *c != '\0' is wrong for strings
+  // with an embedded NUL (e.g. "a\0b"): utf8::next stops after the first code
+  // point at the '\0' and *c == '\0' would falsely report a single code point
+  // while bytes remain. Compare the cursor against the end of the string
+  // instead (c advanced exactly past the decoded code point iff it is last).
+  if (c != text.data() + text.size()) {
     // Decoded a valid prefix, but the string is more than one code point.
     code = 0;
     return false;

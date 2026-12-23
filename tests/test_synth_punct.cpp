@@ -87,5 +87,41 @@ int main() {
     EK_CHECK(!decode("\xEF\xBC\x8C\xEF\xBC\x8C", code));
     EK_EQ(code, 0);
 
+    /* ---- embedded NUL: the old `*c != '\0'` test was fooled by a NUL that is
+     * NOT the string terminator. These strings are built with an explicit
+     * length so the NUL byte is genuinely inside the std::string (a
+     * const char* constructor would truncate at it). The helper must reject
+     * them because the whole string is more than one code point. */
+
+    EK_SECTION("embedded NUL: \"a\\0b\" (3 bytes) -> false, code 0");
+    code = -1;
+    EK_CHECK(!decode(std::string("a\0b", 3), code));
+    EK_EQ(code, 0);
+
+    EK_SECTION("leading embedded NUL: \"\\0a\" (2 bytes) -> false, code 0");
+    code = -1;
+    EK_CHECK(!decode(std::string("\0a", 2), code));
+    EK_EQ(code, 0);
+
+    // A single NUL byte IS exactly one code point (U+0000) and must still be
+    // accepted, proving the fix keys on reaching end-of-range, not on the byte
+    // value (a NUL is a legal code point).
+    EK_SECTION("single NUL byte (1 byte) -> true, code 0");
+    code = -1;
+    EK_CHECK(decode(std::string("\0", 1), code));
+    EK_EQ(code, 0);
+
+    // Two code points with a NUL between them must be rejected as multi.
+    EK_SECTION("\"\\0\\0\" (2 bytes, two NUL code points) -> false, code 0");
+    code = -1;
+    EK_CHECK(!decode(std::string("\0\0", 2), code));
+    EK_EQ(code, 0);
+
+    // Regression: single valid ASCII char followed by real terminator -> true.
+    EK_SECTION("single 'a' (real end) -> true, code 'a'");
+    code = -1;
+    EK_CHECK(decode("a", code));
+    EK_EQ(code, 'a');
+
     return summary("test_synth_punct");
 }
