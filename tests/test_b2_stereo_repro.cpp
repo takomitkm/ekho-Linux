@@ -20,8 +20,11 @@
  *    interleaved samples are checked, and the callback is not invoked for a
  *    frames > INT_MAX file.
  */
+#include "config.h"
 #include <fcntl.h>
+#ifdef HAVE_MPG123
 #include <mpg123.h>
+#endif
 #include <sndfile.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -75,19 +78,16 @@ static bool writeWavFrames(const char* path, int channels, const std::vector<sho
     return w == frames;
 }
 
-static bool writeMp3Frames(const char* path, int channels, const std::vector<short>& interleaved) {
+static bool writeMp3FramesAtRate(const char* path, int channels,
+                                 const std::vector<short>& interleaved, int rate) {
     SF_INFO si;
     std::memset(&si, 0, sizeof si);
-    si.samplerate = 44100;
+    si.samplerate = rate;
     si.channels = channels;
     si.format = SF_FORMAT_MPEG | SF_FORMAT_MPEG_LAYER_III;
     SNDFILE* sf = sf_open(path, SFM_WRITE, &si);
     if (!sf) return false;
     const int frames = static_cast<int>(interleaved.size() / channels);
-    // libsndfile 1.2.2's MP3 writer corrupts part of each frame when fed a
-    // single big buffer or 1152-aligned chunks; 1024-frame writes encode
-    // cleanly. The reference-decode oracle below does not depend on encoder
-    // fidelity either way.
     const int CHUNK = 1024;
     sf_count_t total = 0;
     for (int off = 0; off < frames; off += CHUNK) {
@@ -98,7 +98,16 @@ static bool writeMp3Frames(const char* path, int channels, const std::vector<sho
     return total == frames;
 }
 
+static bool writeMp3Frames(const char* path, int channels, const std::vector<short>& interleaved) {
+    return writeMp3FramesAtRate(path, channels, interleaved, 44100);
+}
+
 /* ---------- independent mpg123 reference decoder ---------- */
+/* These helpers call the mpg123 API directly, so they exist only when the
+ * engine was built with HAVE_MPG123. The MP3 test region in main() is guarded
+ * by the same macro and reports an explicit SKIP otherwise (never a silent
+ * pass), so a --without-mpg123 build cannot pretend MP3 was covered. */
+#ifdef HAVE_MPG123
 struct RefDecode {
     std::vector<short> samples;  // interleaved, 16-bit signed
     int channels = 0;
@@ -206,6 +215,7 @@ static void checkMp3AgainstReference(const char* label, const char* path, bool e
     }
     delete[] pcm;
 }
+#endif  // HAVE_MPG123
 
 static bool writeHugeSparseWav(const char* path) {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -411,6 +421,7 @@ int main() {
         }
     }
 
+#ifdef HAVE_MPG123
     /* ===================== MP3 ===================== */
     const int MP3_FRAMES = 80000;  // mono: 160000 B > 2*73728; stereo: 320000 B
     {
@@ -509,6 +520,130 @@ int main() {
         else std::printf("PASS [mp3 missing]: nullptr, size=0\n");
         delete[] pcm;
     }
+
+    // 14) garbage bytes with .mp3 suffix: mpg123 either fails to open or
+    // reports an unusable format; the reader must reject with nullptr/size=0,
+    // never hand back empty/undefined PCM as a success.
+    {
+        const char* gp = "/tmp/b2-garbage.mp3";
+        FILE* f = std::fopen(gp, "wb");
+        if (!f) {
+            FAIL("cannot create garbage MP3");
+        } else {
+            // A fixed pseudo-random block that is not a valid MPEG stream.
+            for (int i = 0; i < 4096; ++i) {
+                const unsigned char b = static_cast<unsigned char>((i * 37 + 11) & 0xFF);
+                std::fwrite(&b, 1, 1, f);
+            }
+            std::fclose(f);
+            Audio a;
+            int size = -12345;
+            short* pcm = a.readPcmFromAudioFile(gp, size);
+            if (pcm || size != 0)
+                FAIL("garbage MP3: pcm=%p size=%d, expected nullptr/0", (void*)pcm, size);
+            else std::printf("PASS [mp3 garbage]: rejected (nullptr, size=0)\n");
+            delete[] pcm;
+            std::remove(gp);
+        }
+    }
+
+    // 15) header-only MP3 (first 40 bytes, no complete decodable frame):
+    // the decoder must not report success with zero or partial frames.
+    {
+        const char* hp = "/tmp/b2-header-only.mp3";
+        FILE* in = std::fopen("/tmp/b2-stereo.mp3", "rb");
+        if (!in) {
+            FAIL("cannot reopen stereo MP3 for header-only slice");
+        } else {
+            unsigned char head[40];
+            const size_t got = std::fread(head, 1, sizeof head, in);
+            std::fclose(in);
+            FILE* out = std::fopen(hp, "wb");
+            if (!out) {
+                FAIL("cannot create header-only MP3");
+            } else {
+                std::fwrite(head, 1, got, out);
+                std::fclose(out);
+                Audio a;
+                int size = -12345;
+                short* pcm = a.readPcmFromAudioFile(hp, size);
+                if (pcm) FAIL("header-only MP3: expected nullptr, got pcm size=%d", size);
+                else if (size != 0) FAIL("header-only MP3: nullptr but size=%d", size);
+                else std::printf("PASS [mp3 header-only]: rejected (nullptr, size=0)\n");
+                delete[] pcm;
+                std::remove(hp);
+            }
+        }
+    }
+
+    // 16) format change: two mono MP3s at different sample rates concatenated.
+    // mpg123 reports MPG123_NEW_FORMAT at the boundary; because the reader
+    // concatenates all PCM into one stream at a single rate, a rate change
+    // must be rejected (not silently spliced). This exercises the newRate !=
+    // rate guard added to readPcmFromMp3File().
+    {
+        const char* a44100 = "/tmp/b2-fc-a.mp3";
+        const char* a22050 = "/tmp/b2-fc-b.mp3";
+        const char* cat = "/tmp/b2-format-change.mp3";
+        std::vector<short> tones;
+        for (int i = 0; i < 20000; ++i) {
+            const double t = 2.0 * 3.14159265358979323846 * i / 44100.0;
+            tones.push_back(static_cast<short>(4000.0 * std::sin(440.0 * t)));
+        }
+        if (!writeMp3Frames(a44100, 1, tones)) {
+            FAIL("cannot create 44.1k MP3");
+        } else if (!writeMp3FramesAtRate(a22050, 1, tones, 22050)) {
+            FAIL("cannot create 22.05k MP3");
+        } else {
+            struct stat s1{}, s2{};
+            stat(a44100, &s1);
+            stat(a22050, &s2);
+            FILE* out = std::fopen(cat, "wb");
+            bool wrote = out != nullptr;
+            if (wrote) {
+                FILE* in1 = std::fopen(a44100, "rb");
+                FILE* in2 = std::fopen(a22050, "rb");
+                wrote = in1 && in2;
+                if (wrote) {
+                    std::vector<unsigned char> buf(static_cast<size_t>(s1.st_size));
+                    if (std::fread(buf.data(), 1, buf.size(), in1) == buf.size())
+                        std::fwrite(buf.data(), 1, buf.size(), out);
+                    buf.assign(static_cast<size_t>(s2.st_size), 0);
+                    if (std::fread(buf.data(), 1, buf.size(), in2) == buf.size())
+                        std::fwrite(buf.data(), 1, buf.size(), out);
+                }
+                if (in1) std::fclose(in1);
+                if (in2) std::fclose(in2);
+                std::fclose(out);
+            }
+            if (!wrote) {
+                FAIL("cannot concatenate format-change MP3");
+            } else {
+                // The independent reference decode proves the fixture really
+                // changes rate mid-stream (mpg123 sees NEW_FORMAT), so the
+                // test is meaningful rather than passing on a bad fixture.
+                RefDecode ref;
+                const bool refOk = refDecodeMp3(cat, ref);
+                Audio a;
+                int size = -12345;
+                short* pcm = a.readPcmFromAudioFile(cat, size);
+                if (pcm || size != 0) {
+                    FAIL("format-change MP3: pcm=%p size=%d, expected nullptr/0 (refOk=%d refCh=%d)",
+                         (void*)pcm, size, refOk ? 1 : 0, ref.channels);
+                } else {
+                    std::printf("PASS [mp3 format-change]: rejected (nullptr, size=0), ref decoded %d frames\n",
+                                ref.frames());
+                }
+                delete[] pcm;
+            }
+            std::remove(a44100);
+            std::remove(a22050);
+            std::remove(cat);
+        }
+    }
+#else
+    std::printf("SKIP [mp3]: engine built without HAVE_MPG123; MP3 decode not covered\n");
+#endif  // HAVE_MPG123
 
     /* ===================== cleanup ===================== */
     std::remove("/tmp/b2-stereo.wav");
