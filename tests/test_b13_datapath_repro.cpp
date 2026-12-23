@@ -2,6 +2,13 @@
  * unset and fall back to the search list, while still honouring an explicit
  * valid directory. Runs inside an isolated mkdtemp() cwd so the outcome does
  * not depend on the machine's voice data or cwd.
+ *
+ * All four scenarios run unconditionally. The expected fallback is derived
+ * from the environment: the compiled-in EKHO_DATA_PATH wins before ./ekho-data
+ * when that directory exists, and ./ekho-data exists in the isolated cwd, so
+ * it wins before any system path otherwise. The core B13 oracle is that the
+ * empty-string case behaves exactly like the unset case (the defect returned
+ * "" for empty because getenv() gives a non-NULL pointer to "").
  */
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +43,18 @@ int main() {
     if (!getcwd(cwd, sizeof(cwd))) { std::perror("getcwd"); return 1; }
     if (chdir(root) != 0) { std::perror("chdir"); return 1; }
 
+    const char* compiled =
+#ifdef EKHO_DATA_PATH
+        EKHO_DATA_PATH;
+#else
+        "";
+#endif
+    const std::string fallback =
+        (compiled[0] != '\0' && is_dir(compiled)) ? std::string(compiled)
+                                                  : std::string("ekho-data");
+    std::printf("  (compiled-in path '%s' %s -> expected fallback '%s')\n",
+                compiled, is_dir(compiled) ? "exists" : "absent", fallback.c_str());
+
     int failures = 0;
     auto check = [&](const char* label, const char* envVal, const std::string& want) {
         if (envVal) setenv("EKHO_DATA_PATH", envVal, 1);
@@ -50,24 +69,10 @@ int main() {
         }
     };
 
-    // Only run the fallback assertions if the compiled-in path is absent;
-    // otherwise that candidate legitimately wins before ./ekho-data.
-    const char* compiled =
-#ifdef EKHO_DATA_PATH
-        EKHO_DATA_PATH;
-#else
-        "";
-#endif
-    if (!is_dir(compiled)) {
-        check("unset", nullptr, "ekho-data");
-        check("empty", "", "ekho-data");
-    } else {
-        std::printf("SKIP [unset/empty]: compiled-in path '%s' exists in this environment\n", compiled);
-    }
+    check("unset", nullptr, fallback);
+    check("empty", "", fallback);
     check("explicit valid", explicitDir.c_str(), explicitDir);
-    if (!is_dir(compiled)) {
-        check("explicit nonexistent", "/tmp/ekho-b13-does-not-exist", "ekho-data");
-    }
+    check("explicit nonexistent", "/tmp/ekho-b13-does-not-exist", fallback);
 
     chdir(cwd);
     rmdir(dataDir.c_str());
