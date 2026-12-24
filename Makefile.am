@@ -128,10 +128,10 @@ test_ekho_LDADD = $(LIBEKHO_LIB) @SNDFILE_LIBS@ @ESPEAK_NG_LIBS@ $(PTHREAD_LIBS)
 # present. Failure register and coverage map: tests/README.md.
 check_PROGRAMS = test_ekho test_normalize test_pcmring test_http test_ssml \
 	test_resample test_alsa test_worker_protocol test_b1_readshortframes \
-	test_b2_stereo
+	test_b2_stereo test_dict_symbol_bounds
 TESTS = test_normalize test_pcmring test_http test_ssml test_resample \
 	test_alsa test_worker_protocol test_b1_readshortframes \
-	test_b2_stereo test_ekho
+	test_b2_stereo test_dict_symbol_bounds test_ekho
 
 EK_TEST_CPPFLAGS = -I$(srcdir)/src -I$(srcdir)/tests -I$(srcdir)/third_party/utf8cpp \
 	@SNDFILE_CFLAGS@ @ESPEAK_NG_CFLAGS@ @SONIC_CFLAGS@
@@ -157,6 +157,11 @@ test_ssml_SOURCES = tests/test_ssml.cpp
 test_ssml_CPPFLAGS = $(EK_TEST_CPPFLAGS)
 test_ssml_CXXFLAGS = $(EK_TEST_CXXFLAGS)
 test_ssml_LDADD = $(EK_TEST_LDADD)
+
+test_dict_symbol_bounds_SOURCES = tests/test_dict_symbol_bounds.cpp
+test_dict_symbol_bounds_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_dict_symbol_bounds_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_dict_symbol_bounds_LDADD = $(EK_TEST_LDADD)
 
 test_resample_SOURCES = tests/test_resample.cpp
 test_resample_CPPFLAGS = $(EK_TEST_CPPFLAGS)

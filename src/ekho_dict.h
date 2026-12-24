@@ -75,7 +75,8 @@ class Dict {
 
   static Dict* me;
   // Size of the phonetic symbol tables below. `code` (SymbolCode) and
-  // SymbolLetter::index are both 16-bit, so this must stay under 65536.
+  // SymbolLetter::index are both unsigned short (max 65535), so an array of at
+  // most 65536 entries is fully subscriptable (highest index 65535 is legal).
   //
   // 8000 was too small, and not because any one language has that many symbols.
   // mKaSymbolArray holds the union of the additional dictionaries -- Hakka,
