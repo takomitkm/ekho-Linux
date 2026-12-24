@@ -127,9 +127,9 @@ test_ekho_LDADD = $(LIBEKHO_LIB) @SNDFILE_LIBS@ @ESPEAK_NG_LIBS@ $(PTHREAD_LIBS)
 # data-dependent smoke and skips itself (exit 77) when no voice pack is
 # present. Failure register and coverage map: tests/README.md.
 check_PROGRAMS = test_ekho test_normalize test_pcmring test_http test_ssml \
-	test_resample test_alsa test_worker_protocol
+	test_resample test_alsa test_worker_protocol test_b13_datapath
 TESTS = test_normalize test_pcmring test_http test_ssml test_resample \
-	test_alsa test_worker_protocol test_ekho
+	test_alsa test_worker_protocol test_b13_datapath test_ekho
 
 EK_TEST_CPPFLAGS = -I$(srcdir)/src -I$(srcdir)/tests -I$(srcdir)/third_party/utf8cpp \
 	@SNDFILE_CFLAGS@ @ESPEAK_NG_CFLAGS@ @SONIC_CFLAGS@
@@ -170,6 +170,15 @@ test_worker_protocol_SOURCES = tests/test_worker_protocol.cpp tests/worker_proto
 test_worker_protocol_CPPFLAGS = $(EK_TEST_CPPFLAGS)
 test_worker_protocol_CXXFLAGS = $(EK_TEST_CXXFLAGS)
 test_worker_protocol_LDADD = $(EK_TEST_LDADD)
+
+# B13: getDefaultDataPath() env fallback matrix (unset / empty / explicit valid /
+# explicit nonexistent), run inside an isolated mkdtemp cwd. Asserts mDataPath
+# directly. AM_CXXFLAGS carries -DEKHO_DATA_PATH, which the test uses to pick
+# the expected fallback the same way the implementation does.
+test_b13_datapath_SOURCES = tests/test_b13_datapath_repro.cpp
+test_b13_datapath_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_b13_datapath_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_b13_datapath_LDADD = $(EK_TEST_LDADD)
 
 # Keep the extracted protocol helpers in sync with the source. A stale header
 # is a harness failure, not a silent test of an old protocol.
