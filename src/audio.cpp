@@ -21,6 +21,12 @@
  **************************************************************************/
 
 #include <iostream>
+#include <climits>
+#include <limits>
+#include <new>       // bad_alloc via new
+#include <stdexcept> // length_error
+#include <vector>
+#include <cstring>
 #include <string>
 #include <stdlib.h>
 #include <sndfile.h>
@@ -429,12 +435,33 @@ void Audio::play(const string& path) {
     return;
   }
 
-  short *pcm = new short[sfinfo.frames];
-  sf_readf_short(sndfile, pcm, sfinfo.frames);
+  // sf_readf_short() reads frames; each frame holds sfinfo.channels samples.
+  // Allocate by samples (frames * channels) to avoid the stereo 2x overflow.
+  // SpeechdSynthCallback's second arg is a FRAME count (ekho_typedef.h:50),
+  // not a sample count, so pass framesRead.
+  const sf_count_t frames = sfinfo.frames;
+  const int channels = sfinfo.channels;
+  if (channels <= 0 || frames > INT_MAX / channels) {
+    sf_close(sndfile);
+    return;
+  }
+  const size_t samples = static_cast<size_t>(frames) * channels;
+  short *pcm = nullptr;
+  try {
+    pcm = new short[samples];
+  } catch (const std::exception&) {
+    // A huge declared frame count can throw length_error/bad_alloc. play() has
+    // no error return, so the safe behaviour is to invoke no callback and free
+    // the file handle, rather than let the exception escape.
+    cerr << "Allocation failed for " << path << endl;
+    sf_close(sndfile);
+    return;
+  }
+  sf_count_t framesRead = sf_readf_short(sndfile, pcm, frames);
 
-  if (this->speechdSynthCallback) {
-    // @TODO: read real bits
-    speechdSynthCallback(pcm, sfinfo.frames, 16, sfinfo.channels, sfinfo.samplerate, 0);
+  if (this->speechdSynthCallback && framesRead > 0) {
+    speechdSynthCallback(pcm, static_cast<int>(framesRead), 16, channels,
+                         sfinfo.samplerate, 0);
   }
 
   delete[] pcm;
@@ -517,21 +544,78 @@ short* Audio::readPcmFromAudioFile(string filepath, int& size) {
   SNDFILE* sndfile = sf_open(filepath.c_str(), SFM_READ, &sfinfo);
   if (!sndfile) {
     cerr << "Fail to open " << filepath << endl;
+    size = 0;
     return nullptr;
   }
 
   if (sfinfo.frames <= 0) {
     cerr << filepath << " is empty." << endl;
     sf_close(sndfile);
+    size = 0;
     return nullptr;
   }
 
-  size = sfinfo.frames;
-  short* pcm = new short[size];
-
-  sf_readf_short(sndfile, pcm, size);
+  // Ekho's Sonic pipeline is mono (sonicCreateStream(samplerate, 1)) and
+  // both amplifyPcm() and SynthCallback count mono frames/samples. Read
+  // into a frames*channels buffer, then downmix to mono. Mono input is
+  // returned byte-for-byte unchanged.
+  const int channels = sfinfo.channels;
+  if (channels < 1 || channels > 2 || sfinfo.frames > INT_MAX) {
+    cerr << "Unsupported channel count or size in " << filepath << endl;
+    sf_close(sndfile);
+    size = 0;
+    return nullptr;
+  }
+  const int frames = static_cast<int>(sfinfo.frames);
+  // Guard the frames * channels product against size_t overflow before
+  // allocating: on a 32-bit size_t, INT_MAX frames * 2 channels wraps to a
+  // small count and the buffer would be undersized for sf_readf_short().
+  const size_t maxSamples =
+      std::numeric_limits<size_t>::max() / sizeof(short) /
+      static_cast<size_t>(channels);
+  if (static_cast<size_t>(frames) > maxSamples) {
+    cerr << "Audio size overflow in " << filepath << endl;
+    sf_close(sndfile);
+    size = 0;
+    return nullptr;
+  }
+  const size_t interleavedSamples = static_cast<size_t>(frames) * channels;
+  std::vector<short> interleaved;
+  try {
+    interleaved.resize(interleavedSamples);
+  } catch (const std::exception&) {
+    // A huge declared frame count can throw length_error/bad_alloc here;
+    // per the API contract report failure as nullptr with size = 0 rather
+    // than letting the exception escape the reader.
+    cerr << "Allocation failed for " << filepath << endl;
+    sf_close(sndfile);
+    size = 0;
+    return nullptr;
+  }
+  const sf_count_t framesRead = sf_readf_short(sndfile, interleaved.data(), frames);
   sf_close(sndfile);
-
+  if (framesRead <= 0) {
+    size = 0;
+    return nullptr;
+  }
+  size = static_cast<int>(framesRead);
+  short* pcm = nullptr;
+  try {
+    pcm = new short[size];
+  } catch (const std::exception&) {
+    cerr << "Allocation failed for " << filepath << endl;
+    size = 0;
+    return nullptr;
+  }
+  if (channels == 1) {
+    memcpy(pcm, interleaved.data(), size * sizeof(short));
+  } else {
+    for (int i = 0; i < size; ++i) {
+      int sum = static_cast<int>(interleaved[2 * i]) +
+                static_cast<int>(interleaved[2 * i + 1]);
+      pcm[i] = static_cast<short>(sum / 2);
+    }
+  }
   return pcm;
 }
 
@@ -570,39 +654,146 @@ short* Audio::amplifyPcm(short* pcm, int size, float rate) {
 // It's caller's responsibility to delete return short space
 short* Audio::readPcmFromMp3File(string filepath, int& size) {
 #ifdef HAVE_MPG123
+  size = 0;
   this->initMp3Processor();
+  if (!this->mpg123Handle) {
+    return nullptr;
+  }
+  if (mpg123_open(this->mpg123Handle, filepath.c_str()) != MPG123_OK) {
+    cerr << "Fail to open MP3 file " << filepath << endl;
+    return nullptr;
+  }
 
-  size_t blockSize = mpg123_outblock(this->mpg123Handle);
-  size_t bufferSize = blockSize;
-  unsigned char* buffer = (unsigned char*)malloc(bufferSize * sizeof(unsigned char));
-  unsigned char* bufferPtr = buffer;
-  int channels, encoding;
-  long rate;
+  long rate = 0;
+  int channels = 0;
+  int encoding = 0;
+  if (mpg123_getformat(this->mpg123Handle, &rate, &channels, &encoding) != MPG123_OK ||
+      channels < 1 || channels > 2 || encoding != MPG123_ENC_SIGNED_16) {
+    cerr << "Unsupported MP3 format in " << filepath << " (channels=" << channels
+         << ", encoding=" << encoding << ")" << endl;
+    mpg123_close(this->mpg123Handle);
+    return nullptr;
+  }
 
-  mpg123_open(this->mpg123Handle, filepath.c_str());
-  mpg123_getformat(this->mpg123Handle, &rate, &channels, &encoding);
-  size_t readBytes = 0;
-  size_t totalBytes = 0;
-  int ret = 0;
+  // Decode every block into an accumulating buffer, in order: mpg123_read()
+  // can return partial blocks (the last one, and at format changes), so each
+  // read must be appended at the current end — never at a fixed offset.
+  const size_t frameBytes = sizeof(short) * static_cast<size_t>(channels);
+  const size_t blockSize = mpg123_outblock(this->mpg123Handle);
+  if (blockSize == 0 || blockSize < frameBytes) {
+    // No usable output block means we cannot drive the loop; report failure.
+    cerr << "Invalid mpg123 outblock in " << filepath << endl;
+    mpg123_close(this->mpg123Handle);
+    return nullptr;
+  }
+  std::vector<unsigned char> block(blockSize);
+  std::vector<unsigned char> buffer;
+  bool failed = false;
+  bool completed = false;  // set only on MPG123_DONE (a clean end of stream)
 
-  while ((ret = mpg123_read(this->mpg123Handle, bufferPtr, blockSize, &readBytes)) != MPG123_DONE) {
-    if (readBytes != blockSize) {
-      cerr << "something wrong with mpg123_read: readBytes=" <<
-       readBytes << ", blockSize=" << blockSize << ", ret=" << ret <<
-       ", MPG123_DONE=" << MPG123_DONE << endl;
+  for (;;) {
+    size_t readBytes = 0;
+    int ret = mpg123_read(this->mpg123Handle, block.data(), blockSize, &readBytes);
+    // readBytes must never exceed the buffer we handed mpg123; if it did,
+    // the append would be out of bounds and the frame alignment is bogus.
+    if (readBytes > blockSize) {
+      cerr << "mpg123_read overran block in " << filepath << endl;
+      failed = true;
+      break;
     }
-    bufferSize += blockSize;
-    buffer = (unsigned char*)realloc(buffer, bufferSize * sizeof(unsigned char*));
-    bufferPtr = buffer + blockSize;
-    totalBytes += readBytes;
+    if (readBytes > 0) {
+      // Overflow-checked add before comparing against the int size contract.
+      if (readBytes > std::numeric_limits<size_t>::max() - buffer.size()) {
+        cerr << "MP3 decode overflow: " << filepath << endl;
+        failed = true;
+        break;
+      }
+      const size_t newBytes = buffer.size() + readBytes;
+      if (newBytes / frameBytes > static_cast<size_t>(INT_MAX)) {
+        cerr << "MP3 file too large: " << filepath << endl;
+        failed = true;
+        break;
+      }
+      buffer.insert(buffer.end(), block.begin(), block.begin() + readBytes);
+    }
+    if (ret == MPG123_DONE) {
+      // Normal end of stream: the accumulated data is a complete result.
+      completed = true;
+      break;
+    }
+    if (ret == MPG123_NEW_FORMAT) {
+      // mpg123 reports a mid-stream format switch. The mono-frame contract
+      // below concatenates every block into one stream at one sample rate,
+      // so only accept a switch that keeps rate, channels and encoding
+      // identical — otherwise we would splice incompatible PCM together.
+      long newRate = 0;
+      int newChannels = 0;
+      int newEncoding = 0;
+      if (mpg123_getformat(this->mpg123Handle, &newRate, &newChannels, &newEncoding) != MPG123_OK ||
+          newRate != rate || newChannels != channels || newEncoding != encoding) {
+        cerr << "Unsupported MP3 format change in " << filepath << endl;
+        failed = true;
+        break;
+      }
+      continue;
+    }
+    if (ret != MPG123_OK) {
+      cerr << "Fail to read MP3 file " << filepath << " (ret=" << ret << ")" << endl;
+      failed = true;
+      break;
+    }
+    // ret == MPG123_OK with no progress: the stream is neither done nor
+    // advancing. Without a guard this would spin forever; with an unconditional
+    // break it would silently hand back a truncated stream as if complete.
+    // Treat it as an incomplete decode.
+    if (readBytes == 0) {
+      cerr << "MPG123_OK without progress in " << filepath << endl;
+      failed = true;
+      break;
+    }
   }
   mpg123_close(this->mpg123Handle);
-  totalBytes += readBytes;
-  size = totalBytes / 2;
-  // cerr << "size: " << size << endl;
+  if (failed || !completed) {
+    return nullptr;
+  }
+  if (buffer.size() % frameBytes != 0) {
+    cerr << "Truncated MP3 frame in " << filepath << endl;
+    return nullptr;
+  }
 
-  return (short*)buffer;
-  return 0;
+  // Match the mono-frame contract of readPcmFromAudioFile() by downmixing.
+  const size_t frames = buffer.size() / frameBytes;
+  if (frames == 0 || frames > static_cast<size_t>(INT_MAX)) {
+    // Empty input is the same error as an empty WAV: nullptr with size 0.
+    return nullptr;
+  }
+  // Access the decoded bytes as short samples through std::vector<short>,
+  // not by reinterpret_cast of the byte buffer (which may be only 1-byte
+  // aligned and whose element type the byte vector does not own).
+  std::vector<short> interleaved;
+  short* mono = nullptr;
+  try {
+    interleaved.resize(frames * static_cast<size_t>(channels));
+    mono = new short[frames];
+  } catch (const std::exception&) {
+    cerr << "Allocation failed for MP3 " << filepath << endl;
+    return nullptr;
+  }
+  memcpy(interleaved.data(), buffer.data(), buffer.size());
+  if (channels == 1) {
+    memcpy(mono, interleaved.data(), frames * sizeof(short));
+  } else {
+    for (size_t i = 0; i < frames; ++i) {
+      int sum = static_cast<int>(interleaved[2 * i]) +
+                static_cast<int>(interleaved[2 * i + 1]);
+      mono[i] = static_cast<short>(sum / 2);
+    }
+  }
+  size = static_cast<int>(frames);
+  return mono;
+#else
+  size = 0;
+  return nullptr;
 #endif
 }
 

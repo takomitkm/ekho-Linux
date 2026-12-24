@@ -1,0 +1,46 @@
+# Bug verification: B2 — readPcmFromAudioFile() stereo allocation/size.
+# Unfixed fork master: new short[frames] but sf_readf_short writes frames*2;
+# and size out-param is frames while callers treat it as samples.
+# ASan build + size assertion -> expected red.
+name: verify B2 stereo heap overflow
+
+on:
+  push:
+    branches: [verify/bugfix-b2-stereo]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
+      - name: Build engine with ASan
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice \
+                      CXXFLAGS='-std=c++17 -g -fsanitize=address -fno-omit-frame-pointer'
+          make -j"$(nproc)"
+      - name: Compile repro
+        run: |
+          g++ -std=c++17 -fsanitize=address -g -Isrc -Ithird_party/utf8cpp -Ithird_party/sonic -I. \
+              -o /tmp/test_b2 tests/test_b2_stereo_repro.cpp \
+              ./libekho.a ./libsonic.a $(pkg-config --libs sndfile espeak-ng) -lmpg123 -lpthread -lm
+      - name: Run regression (fix in place; expect PASS)
+        run: |
+          set -e
+          /tmp/test_b2 > /tmp/b2.out 2>&1
+          cat /tmp/b2.out
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          cp /tmp/b2.out b2-test-output.txt
+          echo "CONFIRMED: regression passes with fix in place"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b2-repro
+          path: |
+            repro-exit.txt
+            b2-test-output.txt
