@@ -90,5 +90,10 @@ int main() {
   // future change to "drop only the bad byte" shows up as a deliberate one.
   EK_STREQ(fstrip("\xE4\xBD\xA0\xE5\xA5\xBD\xFF\xE4\xB8\x96\xE7\x95\x8C"), "\xE4\xBD\xA0\xE5\xA5\xBD");
 
+  // -------------------------------------------------------------------------
+  EK_SECTION("B14: filterSpaces: surrogate (ED A0 80) keeps valid prefix");
+  EK_STREQ(fstrip("\xE4\xBD\xA0\xE5\xA5\xBD\xED\xA0\x80\xE4\xB8\x96\xE7\x95\x8C"),
+           "\xE4\xBD\xA0\xE5\xA5\xBD");
+
   return summary("test_ssml");
 }

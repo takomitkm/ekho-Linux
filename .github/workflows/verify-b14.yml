@@ -1,0 +1,40 @@
+# Bug verification: B14 — utf8::invalid_code_point uncaught (upstream bug)
+# Runs the minimal repro on the unmodified fork master source. Expected: FAIL
+# (child aborts with signal 6), which confirms the bug is real.
+name: verify B14 utf8 invalid_code_point
+
+on:
+  push:
+    branches: [verify/bugfix-b14-utf8]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
+      - name: Compile repro
+        run: |
+          g++ -std=c++17 -Isrc -Ithird_party/utf8cpp \
+              -o /tmp/test_b14 tests/test_b14_utf8_repro.cpp
+      - name: Run regression (fix in place; expect PASS)
+        run: |
+          set -e
+          /tmp/test_b14
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          echo "CONFIRMED: regression passes with fix in place"
+      - name: Full make check (includes test_character + test_ssml behaviour tiers)
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+          make check
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b14-repro
+          path: repro-exit.txt

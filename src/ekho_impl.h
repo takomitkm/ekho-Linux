@@ -111,6 +111,13 @@ class EkhoImpl {
   // 这里返回给callback的pcm未经speed和pitch的调整
   int synth2(string text, SynthCallback* callback, void* userdata = 0);
 
+  /* Decode the single UTF-8 code point that fills `text` for the isolated
+   * punctuation check in synth2(). Returns true only when the whole string is
+   * one valid code point; on any utf8cpp error it logs and returns false with
+   * code reset to 0, so the caller leaves the text untouched.
+   */
+  static bool decodeSingleUtf8CodePoint(const string& text, int& code);
+
   short* synth3(string text, int& pcmSize);
 
   /* no pause is allowed

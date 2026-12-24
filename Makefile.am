@@ -127,9 +127,9 @@ test_ekho_LDADD = $(LIBEKHO_LIB) @SNDFILE_LIBS@ @ESPEAK_NG_LIBS@ $(PTHREAD_LIBS)
 # data-dependent smoke and skips itself (exit 77) when no voice pack is
 # present. Failure register and coverage map: tests/README.md.
 check_PROGRAMS = test_ekho test_normalize test_pcmring test_http test_ssml \
-	test_resample test_alsa test_worker_protocol
+	test_resample test_alsa test_worker_protocol test_character test_synth_punct
 TESTS = test_normalize test_pcmring test_http test_ssml test_resample \
-	test_alsa test_worker_protocol test_ekho
+	test_alsa test_worker_protocol test_character test_synth_punct test_ekho
 
 EK_TEST_CPPFLAGS = -I$(srcdir)/src -I$(srcdir)/tests -I$(srcdir)/third_party/utf8cpp \
 	@SNDFILE_CFLAGS@ @ESPEAK_NG_CFLAGS@ @SONIC_CFLAGS@
@@ -155,6 +155,16 @@ test_ssml_SOURCES = tests/test_ssml.cpp
 test_ssml_CPPFLAGS = $(EK_TEST_CPPFLAGS)
 test_ssml_CXXFLAGS = $(EK_TEST_CXXFLAGS)
 test_ssml_LDADD = $(EK_TEST_LDADD)
+
+test_character_SOURCES = tests/test_character.cpp
+test_character_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_character_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_character_LDADD = $(EK_TEST_LDADD)
+
+test_synth_punct_SOURCES = tests/test_synth_punct.cpp
+test_synth_punct_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_synth_punct_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_synth_punct_LDADD = $(EK_TEST_LDADD)
 
 test_resample_SOURCES = tests/test_resample.cpp
 test_resample_CPPFLAGS = $(EK_TEST_CPPFLAGS)

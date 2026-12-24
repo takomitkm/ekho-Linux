@@ -94,6 +94,9 @@ namespace ekho {
           } catch (utf8::invalid_utf8 &) {
             cerr << "Character: Invalid UTF8 encoding" << endl;
             is_finish = true;
+          } catch (utf8::invalid_code_point &) {
+            cerr << "Character: Invalid UTF8 code point" << endl;
+            is_finish = true;
           }
 #endif
           count++;
