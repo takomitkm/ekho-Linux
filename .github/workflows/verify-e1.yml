@@ -1,0 +1,42 @@
+# Bug verification: E1 — genTempFilename() has no PID; two processes collide.
+name: verify E1 temp filename PID
+
+on:
+  push:
+    branches: [verify/bugfix-e1-tempname]
+  workflow_dispatch:
+
+jobs:
+  repro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install deps
+        run: sudo apt-get update && sudo apt-get install -y autoconf automake libtool pkg-config g++ libsndfile1-dev libespeak-ng-dev libmpg123-dev
+      - name: Build engine
+        run: |
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix" --without-pulseaudio --without-curl --disable-dist-voice
+          make -j"$(nproc)"
+      - name: Compile repro
+        run: |
+          g++ -std=c++17 -Isrc -Ithird_party/utf8cpp -Ithird_party/sonic -I. \
+              -o /tmp/test_e1 tests/test_e1_tempname_repro.cpp \
+              ./libekho.a ./libsonic.a $(pkg-config --libs sndfile espeak-ng) -lmpg123 -lpthread -lm
+      - name: Run regression (fix in place; expect PASS)
+        run: |
+          set -e
+          /tmp/test_e1 > /tmp/e1.out 2>&1
+          cat /tmp/e1.out
+          echo "PASS_EXIT=0" | tee repro-exit.txt
+          cp /tmp/e1.out e1-test-output.txt
+          echo "CONFIRMED: regression passes with fix in place"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e1-repro
+          path: |
+            repro-exit.txt
+            e1-test-output.txt

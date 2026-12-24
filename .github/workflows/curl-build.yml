@@ -1,0 +1,76 @@
+# ekho-linux: default-configuration build gate (--with-curl is configure's default).
+#
+# Every other workflow here passes --without-curl, so the piper backend —
+# the code ENABLE_CURL gates — was compiled in NO CI job for months, and a
+# three-file include-order bug (config.h AFTER #ifdef ENABLE_CURL) had made
+# the plain `./configure && make` default build fail outright on any machine
+# with libcurl-dev installed. This job is the regression gate for exactly
+# that class of breakage:
+#
+#   1. plain `./configure` (no --without-curl) must find libcurl and define
+#      ENABLE_CURL,
+#   2. `make` must compile the real piper body (asserted via the
+#      curl_easy_perform symbol in libekho.a — a stubbed build would lack it),
+#   3. `make check` must stay green with the backend enabled.
+name: curl-build
+
+on:
+  push:
+    branches:
+      - verify/bugfix-e1-tempname
+    paths:
+      - 'src/**'
+      - 'configure.ac'
+      - 'Makefile.am'
+      - '.github/workflows/curl-build.yml'
+  pull_request:
+    paths: ['src/**', 'configure.ac', 'Makefile.am']
+  workflow_dispatch:
+
+jobs:
+  curl-default:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (libcurl included; default configure finds it)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config g++ \
+            libsndfile1-dev libespeak-ng-dev libmpg123-dev \
+            libcurl4-openssl-dev python3
+
+      - name: Plain configure must enable curl
+        run: |
+          set -eu
+          sh autogen.sh
+          ./configure --prefix="$PWD/prefix"
+          grep -q '#define ENABLE_CURL 1' config.h
+          echo "OK: ENABLE_CURL defined with the default ./configure"
+
+      - name: Build and test with the piper backend enabled
+        run: |
+          set -eu
+          make -j"$(nproc)"
+          make check
+
+      - name: Assert the REAL piper body was compiled (not the stub)
+        run: |
+          set -eu
+          # The stub getPcmFromPiperServer never references curl_easy_perform;
+          # only the #ifdef ENABLE_CURL body does. An undefined symbol here is
+          # proof the backend compiled for real.
+          nm libekho.a | grep -E 'U curl_easy_perform'
+          echo "OK: libekho.a references curl_easy_perform (piper backend compiled)"
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: curl-build-logs
+          path: |
+            config.log
+            test-suite.log
+            test-*.log
+          if-no-files-found: ignore

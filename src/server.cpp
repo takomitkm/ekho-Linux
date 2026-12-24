@@ -101,22 +101,37 @@ int EkhoImpl::startServer(int port) {
       this->setSpeed(buffer[1]);
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
-      tmpfile = Audio::genTempFilename() + ".ogg";
-      this->saveOgg(buffer + 4, tmpfile);
+      tmpfile = Audio::genTempFilename();
+      if (!tmpfile.empty()) {
+        this->saveOgg(buffer + 4, tmpfile);
+      } else {
+        cerr << "SAVEOGG: genTempFilename returned empty path" << endl;
+      }
     } else if (buffer[0] == GETPHONSYMBOLS) {
       // get phonetic symbos of text
       if (EkhoImpl::mDebug) {
         cerr << "cmd=GETPHONSYMBOLS, text=" << buffer + 1 << endl;
       }
-      tmpfile = Audio::genTempFilename() + ".sym";
-      list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
-      ofstream fs;
-      fs.open(tmpfile.c_str());
-      for (list<PhoneticSymbol *>::iterator li = phons.begin();
-           li != phons.end(); ++li) {
-        fs << (*li)->symbol << " ";
+      tmpfile = Audio::genTempFilename();
+      if (!tmpfile.empty()) {
+        list<PhoneticSymbol *> phons = mDict.lookup(buffer + 1);
+        ofstream fs;
+        fs.open(tmpfile.c_str());
+        if (fs.is_open()) {
+          for (list<PhoneticSymbol *>::iterator li = phons.begin();
+               li != phons.end(); ++li) {
+            fs << (*li)->symbol << " ";
+          }
+          fs.close();
+          if (fs.fail()) {
+            cerr << "Fail to write phonetic symbols to " << tmpfile << endl;
+          }
+        } else {
+          cerr << "Fail to open temp file for phonetic symbols: " << tmpfile << endl;
+        }
+      } else {
+        cerr << "GETPHONSYMBOLS: genTempFilename returned empty path" << endl;
       }
-      fs.close();
     } else {
       // get audio data in MP3 format (default)
       if (EkhoImpl::mDebug) {
@@ -127,10 +142,15 @@ int EkhoImpl::startServer(int port) {
       this->setSpeed(buffer[1]);
       this->setPitch(buffer[2]);
       this->setVolume(buffer[3]);
-      tmpfile = Audio::genTempFilename() + ".mp3";
+      tmpfile = Audio::genTempFilename();
+      if (tmpfile.empty()) {
+        cerr << "SAVEMP3: genTempFilename returned empty path" << endl;
+      }
     }
 
-    FILE *tmpf = fopen(tmpfile.c_str(), "rb");
+    // Never fopen an empty path (genTempFilename failed): skip the response
+    // so a temp-path creation failure cannot silently become an empty 200.
+    FILE *tmpf = tmpfile.empty() ? nullptr : fopen(tmpfile.c_str(), "rb");
 
     if (tmpf) {
       int size = 0;
