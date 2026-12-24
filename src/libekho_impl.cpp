@@ -32,10 +32,12 @@
 #include <unistd.h>
 #include <fstream>
 #include <iostream>
+// config.h defines ENABLE_CURL; it must precede the guard that tests it
+// (same ordering fix already applied to synthesize.cpp / libekho.cpp).
+#include "config.h"
 #ifdef ENABLE_CURL
 #include <curl/curl.h>
 #endif
-#include "config.h"
 #include "ekho.h"
 #include "ekho_dict.h"
 #include "ekho_impl.h"
