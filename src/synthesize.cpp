@@ -32,10 +32,14 @@
 #include <unistd.h>
 #include <fstream>
 #include <iostream>
+// config.h defines ENABLE_CURL, so it must be included before the guard that
+// depends on it: the old order (curl.h under #ifdef ENABLE_CURL, then
+// config.h) meant the header was never pulled in and any --with-curl build
+// failed on undeclared curl_* symbols.
+#include "config.h"
 #ifdef ENABLE_CURL
 #include <curl/curl.h>
 #endif
-#include "config.h"
 #include "ekho.h"
 #include "ekho_dict.h"
 #include "ekho_impl.h"
@@ -491,26 +495,54 @@ short* EkhoImpl::getPcmFromPiperServer(const string& text, int& size, int port) 
   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, postData.length());
 
   // 4. Set response callback
-  string tmpFilePath = Audio::genTempFilename() + ".wav";
+  string tmpFilePath = Audio::genTempFilename();
+  if (tmpFilePath.empty()) {
+      // genTempFilename() returns "" when mkstemp() failed: there is no file
+      // to write the response into or read back from.
+      size = 0;
+      curl_slist_free_all(headers);
+      curl_easy_cleanup(curl);
+      return nullptr;
+  }
   std::ofstream wavfile(tmpFilePath, std::ios::binary); // 必须加 binary
+  if (!wavfile.is_open()) {
+      // mkstemp created the file, but we cannot open it for writing the curl
+      // response into. Report failure (size=0) instead of decoding an empty
+      // or unwritable file. Preserve the mDebug temp-file retention contract.
+      std::cerr << "getPcmFromPiperServer: cannot open temp file " << tmpFilePath << std::endl;
+      curl_slist_free_all(headers);
+      curl_easy_cleanup(curl);
+      if (!mDebug) {
+          remove(tmpFilePath.c_str());
+      }
+      size = 0;
+      return nullptr;
+  }
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteToFile);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wavfile);
 
   // 5. Send request
-  //CURLcode res = 
-  curl_easy_perform(curl);
-  /*
-  if (res != CURLE_OK) {
-      std::cerr << "Request failed: " << curl_easy_strerror(res) << std::endl;
-  } else {
-      //std::cout << "Response:\n" << response.substr(0, 100) << std::endl;
-  }*/
+  CURLcode res = curl_easy_perform(curl);
 
   // 6. Cleanup
   curl_slist_free_all(headers);
   curl_easy_cleanup(curl);
 
   wavfile.close();
+
+  // Only decode when the HTTP request succeeded and the whole response was
+  // written to the file. A failed request or a stream write error must not
+  // fall through to readPcmFromAudioFile(), which would otherwise read an
+  // empty/partial file and could hand back garbage as if it were valid PCM.
+  if (res != CURLE_OK || !wavfile) {
+      std::cerr << "getPcmFromPiperServer: request/write failed (res="
+                << curl_easy_strerror(res) << ")" << std::endl;
+      if (!mDebug) {
+          remove(tmpFilePath.c_str());
+      }
+      size = 0;
+      return nullptr;
+  }
 
   short* pcm = this->audio->readPcmFromAudioFile(tmpFilePath, size);
 

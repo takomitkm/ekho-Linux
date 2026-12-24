@@ -128,10 +128,12 @@ test_ekho_LDADD = $(LIBEKHO_LIB) @SNDFILE_LIBS@ @ESPEAK_NG_LIBS@ $(PTHREAD_LIBS)
 # present. Failure register and coverage map: tests/README.md.
 check_PROGRAMS = test_ekho test_normalize test_pcmring test_http test_ssml \
 	test_resample test_alsa test_worker_protocol test_b1_readshortframes \
-	test_b2_stereo test_dict_symbol_bounds
+	test_b2_stereo test_dict_symbol_bounds test_e1_tempname \
+	test_character test_synth_punct test_b13_datapath
 TESTS = test_normalize test_pcmring test_http test_ssml test_resample \
 	test_alsa test_worker_protocol test_b1_readshortframes \
-	test_b2_stereo test_dict_symbol_bounds test_ekho
+	test_b2_stereo test_dict_symbol_bounds test_e1_tempname \
+	test_character test_synth_punct test_b13_datapath test_ekho
 
 EK_TEST_CPPFLAGS = -I$(srcdir)/src -I$(srcdir)/tests -I$(srcdir)/third_party/utf8cpp \
 	@SNDFILE_CFLAGS@ @ESPEAK_NG_CFLAGS@ @SONIC_CFLAGS@
@@ -191,6 +193,32 @@ test_b2_stereo_SOURCES = tests/test_b2_stereo_repro.cpp
 test_b2_stereo_CPPFLAGS = $(EK_TEST_CPPFLAGS) -I$(srcdir)/third_party/sonic
 test_b2_stereo_CXXFLAGS = $(EK_TEST_CXXFLAGS)
 test_b2_stereo_LDADD = $(EK_TEST_LDADD)
+
+# E1: mkstemp uniqueness across parallel processes/threads + .mp3 suffix
+# routing in readPcmFromAudioFile(). Uses sndfile fixtures and audio.h, so it
+# needs the full engine link (EK_TEST_LDADD, which already carries @LIB_MPG123@).
+test_e1_tempname_SOURCES = tests/test_e1_tempname_repro.cpp
+test_e1_tempname_CPPFLAGS = $(EK_TEST_CPPFLAGS) -I$(srcdir)/third_party/sonic
+test_e1_tempname_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_e1_tempname_LDADD = $(EK_TEST_LDADD)
+
+test_character_SOURCES = tests/test_character.cpp
+test_character_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_character_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_character_LDADD = $(EK_TEST_LDADD)
+
+test_synth_punct_SOURCES = tests/test_synth_punct.cpp
+test_synth_punct_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_synth_punct_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_synth_punct_LDADD = $(EK_TEST_LDADD)
+
+# B13: getDefaultDataPath() env fallback matrix (unset / empty / explicit valid /
+# explicit nonexistent), run inside an isolated mkdtemp cwd. Asserts mDataPath
+# directly.
+test_b13_datapath_SOURCES = tests/test_b13_datapath_repro.cpp
+test_b13_datapath_CPPFLAGS = $(EK_TEST_CPPFLAGS)
+test_b13_datapath_CXXFLAGS = $(EK_TEST_CXXFLAGS)
+test_b13_datapath_LDADD = $(EK_TEST_LDADD)
 
 # Keep the extracted protocol helpers in sync with the source. A stale header
 # is a harness failure, not a silent test of an old protocol.
